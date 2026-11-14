@@ -112,12 +112,14 @@ Testler: `./mxcli test tests/ -p IKPortal.mpr --local` · Tarayıcı senaryolar�
 
 ## Geliştirme yöntemi
 
-Model, **mxcli / MDL (Mendix Definition Language)** ile script olarak yazıldı (`mdlsource/00..25_*.mdl`);
-her script yeniden çalıştırılabilir (idempotent) ve sürüm kontrolündedir. Studio Pro ile açılıp düzenlenebilir.
-Geliştirme, yapay zekâ destekli (Claude Code) bir iş akışıyla yapıldı: gereksinimleri, kapsamı ve kabul ölçütlerini
-ben belirledim ([`docs/GEREKSINIMLER.md`](docs/GEREKSINIMLER.md)), sonuçları gözden geçirip yukarıdaki kalite kapılarıyla doğruladım.
-Bazı parçaları Studio Pro'da kendim yaptım: örneğin izin belgesi entity'si, ilişkisi ve erişim kuralları (yöneticiye
-erişim yok); ardından script'ler modele uyacak şekilde güncellendi, çevresindeki microflow, sayfa ve testler Claude Code ile yazıldı.
+Uygulamayı yapay zekâ destekli bir iş akışıyla geliştirdim; yapay zekâ aracı olarak Claude Code'dan destek aldım.
+Gereksinimleri, kapsamı, KVKK'ya göre kimin hangi veriyi görebileceğini ve kabul ölçütlerini ben belirledim
+([`docs/GEREKSINIMLER.md`](docs/GEREKSINIMLER.md)). Kodun büyük bölümü bu yönlendirmeyle üretildi; her adımı gözden
+geçirip otomatik testler ve tarayıcı senaryolarıyla doğruladım. İzin belgesi entity'sini, ilişkisini ve erişim
+kurallarını (yönetici erişemez) Studio Pro'da kendim kurdum.
+
+Model, **mxcli / MDL (Mendix Definition Language)** script'leri olarak sürüm kontrolündedir (`mdlsource/00..25_*.mdl`);
+her script yeniden çalıştırılabilir (idempotent) ve proje Studio Pro ile açılıp düzenlenebilir.
 
 ## Dosya haritası
 

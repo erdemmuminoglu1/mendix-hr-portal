@@ -158,14 +158,15 @@ Tests: `./mxcli test tests/ -p IKPortal.mpr --local` · Browser scenarios: see [
 
 ## How it was built
 
-The model is written as scripts in **MDL (Mendix Definition Language)** with
+I built the app with an AI-assisted workflow, using **Claude Code** as my AI tool. I defined the requirements, the
+scope, who may see which data under KVKK (Turkey's data protection law) and the acceptance criteria
+([`docs/GEREKSINIMLER.md`](docs/GEREKSINIMLER.md)). Most of the code was generated under that direction; I reviewed
+each step and verified it with automated tests and browser scenarios. I built the leave-document entity, its
+association and its access rules (no access for managers) myself in Studio Pro.
+
+The model is kept under version control as scripts in **MDL (Mendix Definition Language)** with
 [mxcli](https://github.com/mendixlabs/mxcli) (`mdlsource/00..25_*.mdl`). Every script can be re-run safely
-(idempotent) and is under version control, so each change is reviewable as text; the project still opens and can
-be edited in Studio Pro as usual. Development used an **AI-assisted workflow (Claude Code)**: I defined the
-requirements, scope and acceptance criteria ([`docs/GEREKSINIMLER.md`](docs/GEREKSINIMLER.md)), reviewed the
-results and verified them through the quality gates above. Some parts I built by hand in Studio Pro: for example the
-leave-document entity, its association and its access rules (no access for managers); the scripts were then
-updated to match the model, and the microflows, pages and tests around it were written with Claude Code.
+(idempotent), so each change is reviewable as text; the project still opens and can be edited in Studio Pro as usual.
 
 ## Repository map
 

@@ -24,7 +24,7 @@ Dört role hizmet eden tek bir web portalı:
 
 | Karar | Neden |
 |---|---|
-| **Yetki sunucuda, XPath entity erişim kurallarıyla** | Mendix 11 istemcisinde bir sayfanın veri isteği yetkisiz oturumla tekrar gönderildiğinde sunucu 200 dönebiliyor. Koruyan şey sayfa erişimi değil entity erişim kuralları; bunu tarayıcıda istek tekrarlayarak doğruladım. Arayüzde gizlemek yeterli değil. |
+| **Yetki sunucuda, XPath entity erişim kurallarıyla** | Mendix 11 istemcisinde bir sayfanın veri isteği yetkisiz oturumla tekrar gönderildiğinde sunucu 200 dönebiliyor. Koruyan şey sayfa erişimi değil entity erişim kuralları; bu, tarayıcıda istek tekrarlanarak doğrulandı. Arayüzde gizlemek yeterli değil. |
 | **Yönetici ekibin bordrosunu göremez** | İş kuralı bu. `revoke read (...)` ile alanlar runtime yanıtında hiç gönderilmiyor (yanıt incelenerek doğrulandı). |
 | **İzin belgesi ayrı entity, yönetici göremez** | Sağlık raporu KVKK'da özel nitelikli kişisel veri. Belge ayrı bir `FileDocument` entity'si olduğu için kendi erişim kuralı var: yalnızca talep sahibi ve İK; talebi onaylasa da yönetici rolüne hiçbir hak verilmedi. Belge gerektiren türlerde belgesiz talep gönderilemez; her indirme denetim kaydına yazılır. Tarayıcıda doğrulandı: yöneticiye giden sunucu yanıtlarında dosya yok. |
 | **Hedefli duyuru: hedef kitle kaydederken hesaplanır** | XPath iki niteliği karşılaştıramıyor ve duyurudan oturumdaki çalışana yol yok; lokasyon / yaka tipi koşulu erişim kuralına yazılamıyor. Çözüm: hedef kitle kayıt anında `Duyuru_Hedef` listesine yazılır, kural bu listeye bakar. |
