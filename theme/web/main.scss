@@ -22,7 +22,7 @@ $mxcli-theme-variant: auto;
 // mxcli:theme:end signal c2cc261b5978231c
 
 // ---------------------------------------------------------------------------
-// IKPortal: kenar cubugu alt menuleri (Faz 1 P4 sonrasi duzeltme).
+// IKPortal: kenar cubugu alt menuleri.
 // Atlas, kenar cubugu "acik" sinifini tasimadiginda (masaustunde varsayilan hal ve daraltilmis menu) alt menu
 // listesini --navsidebar-sub-bg-collapsed ile boyar (varsayilani brand-primary-700). Signal temasi bu degiskeni
 // tanimlamiyor; karanlik modda palet tersine dondugu icin acik turkuaz zemin + acik gri yazi cikiyordu.
@@ -47,7 +47,7 @@ $mxcli-theme-variant: auto;
   }
 }
 
-// IKPortal: ekip izin takvimi izgarasi (Faz 2 / Parca 1)
+// IKPortal: ekip izin takvimi izgarasi
 @import "ikportal-takvim";
 
 // ---------------------------------------------------------------------------

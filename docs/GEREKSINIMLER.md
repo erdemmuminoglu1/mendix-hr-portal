@@ -37,7 +37,7 @@ Erişim kuralları XPath ile: Calisan ↔ System.User ilişkisi (Calisan_Account
 
 TalepDurumu enum: Taslak, Bekliyor, YoneticiOnayladi, Onaylandi, Reddedildi, IptalEdildi
 
-## İş kuralları (Faz 1'de microflow olacak)
+## İş kuralları (microflow'larla uygulanır)
 - Yıllık izin: 1 yıl dolmadan hak yok; 1–5 yıl 14 gün, 5–15 yıl 20 gün, 15+ yıl 26 gün; 18 yaş altı ve 50 yaş üstü en az 20 gün.
 - Gün sayısı: hafta sonu ve ResmiTatil hariç; yarım gün 0,5.
 - Onay: Yönetici onaylar/reddeder (ret gerekçesi zorunlu). IzinTuru.IKOnayiGerekli veya yıllık izin > 10 iş günü ise İK ikinci onayı.
@@ -48,13 +48,13 @@ TalepDurumu enum: Taslak, Bekliyor, YoneticiOnayladi, Onaylandi, Reddedildi, Ipt
 (Yıllık, Mazeret, Raporlu, Ücretsiz, Evlilik, Doğum, Babalık, Ölüm), 2026 resmi tatilleri,
 test kullanıcıları: calisan1 (Calisan), yonetici1 (Yonetici), ik1 (IK), parola 'Karacam-Test-2026' (projenin parola politikası: en az 12 karakter, rakam, büyük/küçük harf).
 
-## Faz 2 (4 Kasım 2026'da planlandı)
-Faz 1'de var olan: zorunlu okuma + "Okudum, anladım" + okuma kaydı + İK okuma durumu sayfası; birime göre hedefli
-duyuru (reference set); belge talebi akışı (çalışma belgesi dahil — PDF'i İK dışarıda hazırlayıp yüklüyor).
-Kararlar (kullanıcı): marketplace modülü gerekirse önce sorulur; PDF üretimi Apache 2.0 / MIT lisanslı bir Java
-kütüphanesiyle (Apache PDFBox), AGPL (iText) kullanılmaz; e-posta bildirimi yok.
+## Genişletilmiş kapsam
+Temel kapsamda: zorunlu okuma + "Okudum, anladım" + okuma kaydı + İK okuma durumu sayfası; birime göre hedefli
+duyuru (reference set); belge talebi akışı (çalışma belgesi dahil). Aşağıdaki özellikler bunun üzerine eklendi.
+Teknik kararlar: marketplace modülü gerektiğinde önce değerlendirilir; PDF üretimi Apache 2.0 / MIT lisanslı bir Java
+kütüphanesiyle (Apache PDFBox), AGPL (iText) kullanılmaz; e-posta bildirimi kapsam dışı.
 
-### Parça 1 – Ekip izin takvimi
+### Ekip izin takvimi
 - Aylık tablo: satırlarda kişiler, sütunlarda ayın günleri; ay ileri/geri/bu ay. Hafta sonu ve resmi tatil gri,
   onaylı izin renkli, yarım gün ayrı işaretli. Marketplace widget'ı yok (Mendix list view + tema SCSS).
 - Kapsam: yönetici kendi ekibini (+ kendisi), İK birim seçerek herkesi, çalışan kendi birimindeki aktif çalışanları.
@@ -63,7 +63,7 @@ kütüphanesiyle (Apache PDFBox), AGPL (iText) kullanılmaz; e-posta bildirimi y
   microflow'da kurulur.
 - Takvimin altında o ayın izin listesi (kişi, tarih aralığı, gün; yönetici/İK için tür ve durum).
 
-### Parça 2 – Okudum onayı + hedefli duyurular
+### Okudum onayı + hedefli duyurular
 - Hedefleme: birime ek olarak lokasyon (İzmir/Manisa), yaka tipi ve pozisyon; boş olan ölçüt kısıt koymaz,
   dolu ölçütler VE ile birleşir. Erişim kuralı (XPath) ve hedef kitle hesabı birlikte güncellenir.
 - Son okuma tarihi: zorunlu duyuruya son tarih; geçmişse çalışanın ana sayfasında kırmızı uyarı, İK okuma durumu
@@ -71,14 +71,20 @@ kütüphanesiyle (Apache PDFBox), AGPL (iText) kullanılmaz; e-posta bildirimi y
 - Güncellenince yeniden onay: zorunlu duyurunun metni değişince sürüm artar; eski sürümün okuma kaydı geçersiz sayılır,
   çalışan yeni sürümü tekrar onaylar. Okuma kaydı hangi sürümü onayladığını tutar.
 
-### Parça 3 – PDF izin formu + çalışma belgesi
+### PDF izin formu + çalışma belgesi
 - Apache PDFBox (Apache 2.0) Java bağımlılığı + Java action; şablon kodda (Türkçe karakterli gömülü yazı tipi).
 - İzin formu: onaylanmış izin talebi için PDF (çalışan, tür, tarihler, gün, onaylayanlar); çalışan kendi talebinden,
   yönetici/İK yetkili oldukları taleplerden indirir.
 - Çalışma belgesi: çalışma belgesi talebinde İK "Otomatik hazırla" ile çalışan bilgilerinden PDF üretir (elle yükleme
   seçeneği kalır); belge talebe bağlanır, denetim kaydı yazılır.
 
-### Parça 4 – Raporlar / Excel
+### İK raporları / Excel
 - İK raporları (view entity / OQL ile, veritabanında toplanır): birim bazında izin kullanımı ve kalan bakiye,
   dönemsel izin dağılımı (tür bazında), duyuru okuma oranları, belge talebi süreleri.
-- Excel dışa aktarma: Data Grid 2'nin dışa aktarma özelliğiyle (marketplace gerekmez); gerekirse önce sorulur.
+- Excel dışa aktarma: Data Grid 2'nin dışa aktarma özelliğiyle (marketplace gerekmez).
+
+### İzin belgesi (KVKK)
+- Belge gerektiren izin türlerinde (IzinTuru.BelgeGerekli: raporlu, evlilik, doğum, babalık) belge eklenmeden talep
+  gönderilemez.
+- Belge sağlık verisi içerebilir: çalışan kendi belgesini, İK tüm belgeleri görür; yönetici talebi onaylar ama
+  belgeye erişemez (entity erişim kuralı). Her İK indirmesi denetim kaydına yazılır.
