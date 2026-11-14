@@ -131,12 +131,26 @@ her script yeniden çalıştırılabilir (idempotent) ve proje Studio Pro ile a�
 | `docs/` | Ekran görüntüleri, vaka çalışması, gereksinimler |
 | `docs/GEREKSINIMLER.md` | Gereksinimler: roller, veri modeli, kapsam |
 
-## Bilinen sınırlar (dürüst liste)
+## Bilinen sınırlar
 
 - Gerçek bir İK sistemi (bordro motoru, SGK, e-imza) ile entegrasyon yok; bordro dosyaları İK tarafından yüklenir.
 - E-posta/SMS bildirimi bilinçli olarak yok; bildirimler uygulama içinde.
 - Duyuru raporundaki "okuma oranı" sütunu Excel dışa aktarmasında yer almaz.
 - Canlı ortam (bulut dağıtımı) bu depoda yapılandırılmadı; deneme lisansı yerel çalışmayı sınırlar.
+
+### Üretime geçmek için
+
+Bu proje bir portföy çalışmasıdır. Gerçek bir şirkette kullanılmadan önce gerekenler:
+
+| Alan | Gereken |
+|---|---|
+| KVKK ve mevzuat | Aydınlatma metni, açık rıza gereken durumlar, saklama ve imha süreleri; izin hesaplarının hukuk / İK tarafından doğrulanması |
+| Kimlik doğrulama | Şirket hesabıyla tek oturum (SSO: Entra ID / SAML / OIDC); kullanıcıların İK sisteminden otomatik oluşturulması |
+| Bildirimler | Onay bekleyen talep, onay / ret ve zorunlu duyuru için e-posta veya Teams bildirimi |
+| Zamanlanmış işler | Yıl sonu izin devri, bakiye yenileme, son okuma tarihi hatırlatmaları |
+| Entegrasyonlar | Bordro sistemi, SGK, e-imza; mavi yaka çalışanlar için kiosk veya mobil erişim |
+| Operasyon | Test / kabul / canlı ortam ayrımı, yedekleme, izleme, sızma testi |
+| Maliyet | Kullanıcı sayısına göre Mendix lisansı ve barındırma |
 
 ## Lisans
 

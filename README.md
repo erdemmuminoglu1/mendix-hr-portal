@@ -185,6 +185,20 @@ The model is kept under version control as scripts in **MDL (Mendix Definition L
 - The read-rate column of the announcement report is not included in the Excel export.
 - No cloud deployment is configured in this repository; the trial licence limits local use (e.g. concurrent sessions).
 
+### Before production use
+
+This is a portfolio project. Before a real company could use it, it would need:
+
+| Area | What is needed |
+|---|---|
+| KVKK and labour law | Privacy notice, explicit consent where required, retention and deletion periods; leave calculations checked by legal / HR |
+| Authentication | Single sign-on with company accounts (Entra ID / SAML / OIDC); users provisioned from the HR system |
+| Notifications | E-mail or Teams notifications for pending approvals, approval / rejection and mandatory announcements |
+| Scheduled jobs | Year-end leave carry-over, balance renewal, read-deadline reminders |
+| Integrations | Payroll system, SGK, e-signature; kiosk or mobile access for blue-collar staff |
+| Operations | Separate test / acceptance / production environments, backups, monitoring, penetration testing |
+| Cost | Mendix licence per user and hosting |
+
 ## License
 
 [MIT](LICENSE). Third-party components keep their own licences.
