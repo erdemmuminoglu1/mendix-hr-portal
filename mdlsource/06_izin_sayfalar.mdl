@@ -1,0 +1,714 @@
+mdl 1;
+-- Izin modulu sayfalari (Atlas, mobil uyumlu, Turkce) ve sayfa microflow'lari.
+-- Durum ve onay alanlari sayfalardan yazilmaz; tum gecisler 05_izin_mikroakislar.mdl'deki ACT_ microflow'lariyla.
+
+-- ===================== Ekran yardimci entity'leri (kalici degil) =====================
+
+/** Izinlerim sayfasindaki bu yilin bakiye ozeti (DS_Izin_BakiyeOzeti doldurur). */
+create or modify non-persistent entity "Izin"."BakiyeOzeti" (
+  "Yil": Integer,
+  "HakEdilen": Decimal,
+  "Devreden": Decimal,
+  "Kullanilan": Decimal,
+  "Kalan": Decimal,
+  "OnayBekleyen": Decimal
+);
+
+/** Izin_Detay sayfasinda oturumdaki kullanicinin talebe gore rolu (DS_Izin_TalepYetkisi doldurur). */
+create or modify non-persistent entity "Izin"."TalepYetkisi" (
+  "SahibiMi": Boolean default false,
+  "TalebinYoneticisiMi": Boolean default false,
+  "IKMi": Boolean default false
+);
+
+grant read * on entity "Izin"."BakiyeOzeti" to "Izin"."Calisan";
+grant read * on entity "Izin"."TalepYetkisi" to "Izin"."Calisan";
+
+-- ===================== Sayfa microflow'lari =====================
+
+/**
+ * Izinlerim ust bolumu: oturumdaki calisanin bu yilki bakiyesini gunceller (SUB_Bakiye_Hesapla) ve ozetler.
+ * Kalan = HakEdilen + Devreden - Kullanilan. OnayBekleyen: bu yilin onay bekleyen yillik izin gunleri.
+ * @returns Bakiye ozeti (calisan kaydi yoksa sifirlar)
+ */
+create or modify microflow "Izin"."DS_Izin_BakiyeOzeti" ()
+returns Izin.BakiyeOzeti as $Ozet
+folder 'Sayfa'
+begin
+  declare $Yil Integer = parseInteger(formatDateTime([%CurrentDateTime%], 'yyyy'));
+  $Ben = call microflow Izin.SUB_Izin_OturumCalisani();
+  if $Ben = empty then
+    $BosOzet = create Izin.BakiyeOzeti (Yil = $Yil, HakEdilen = 0, Devreden = 0, Kullanilan = 0, Kalan = 0, OnayBekleyen = 0);
+    return $BosOzet;
+  end if;
+  $Bakiye = call microflow Izin.SUB_Bakiye_Hesapla(Calisan = $Ben, Yil = $Yil);
+  $Kullanilabilir = call microflow Izin.SUB_Izin_KullanilabilirYillik(Calisan = $Ben, Yil = $Yil, HaricTalep = empty);
+  declare $Kalan Decimal = $Bakiye/HakEdilen + $Bakiye/Devreden - $Bakiye/Kullanilan;
+  $Ozet = create Izin.BakiyeOzeti (
+    Yil = $Yil,
+    HakEdilen = $Bakiye/HakEdilen,
+    Devreden = $Bakiye/Devreden,
+    Kullanilan = $Bakiye/Kullanilan,
+    Kalan = $Kalan,
+    OnayBekleyen = $Kalan - $Kullanilabilir
+  );
+  return $Ozet;
+end;
+
+/**
+ * Izin_Detay butonlari icin oturumdaki kullanicinin talebe gore rolu.
+ * @param $IzinTalebi Talep
+ * @returns Yetki bilgisi
+ */
+create or modify microflow "Izin"."DS_Izin_TalepYetkisi" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+returns Izin.TalepYetkisi as $Yetki
+folder 'Sayfa'
+begin
+  $SahibiMi = call microflow Izin.SUB_Izin_SahibiMi(IzinTalebi = $IzinTalebi);
+  $YoneticisiMi = call microflow Izin.SUB_Izin_YoneticisiMi(IzinTalebi = $IzinTalebi);
+  $IKMi = call microflow Izin.SUB_Izin_IKMi();
+  $Yetki = create Izin.TalepYetkisi (SahibiMi = $SahibiMi, TalebinYoneticisiMi = $YoneticisiMi, IKMi = $IKMi);
+  return $Yetki;
+end;
+
+-- ===================== Sayfalar: calisan =====================
+
+/** Izin talebi formu (popup): yeni talep veya taslak duzenleme. */
+create or modify page "Izin"."Izin_Talep" folder 'Sayfa' (
+  Title: 'İzin talebi',
+  Layout: Atlas_Core.PopupLayout,
+  PopupResizable: true,
+  PopupCloseAction: btnVazgec,
+  Params: ( $IzinTalebi: Izin.IzinTalebi )
+) {
+  layoutgrid lgTalep {
+    row {
+      column (DesktopWidth: AutoFill) {
+        dataview dvTalep (DataSource: $IzinTalebi) {
+          combobox cbTur (
+            Label: 'İzin türü',
+            Attribute: Izin.IzinTalebi_IzinTuru,
+            DataSource: database from Izin.IzinTuru sort by Ad asc,
+            CaptionAttribute: Ad
+          )
+          datepicker dpBaslangic (Label: 'Başlangıç', Attribute: Baslangic)
+          datepicker dpBitis (Label: 'Bitiş', Attribute: Bitis)
+          checkbox chkYarimGun (Label: 'Yarım gün', Attribute: YarimGun)
+          dynamictext txtYarimGunNot (
+            Content: 'Yarım gün yalnızca tek günlük taleplerde 0,5 gün sayılır. Hafta sonları ve resmi tatiller izin gününe dahil edilmez.',
+            Class: 'text-muted'
+          )
+          textarea taAciklama (Label: 'Açıklama', Attribute: Aciklama, NumberOfLines: 3)
+          footer {
+            actionbutton btnGonder (
+              Caption: 'Gönder',
+              Action: call microflow Izin.ACT_Izin_Gonder(IzinTalebi = $IzinTalebi),
+              ButtonStyle: Primary
+            )
+            actionbutton btnTaslak (
+              Caption: 'Taslak kaydet',
+              Action: call microflow Izin.ACT_Izin_TaslakKaydet(IzinTalebi = $IzinTalebi)
+            )
+            actionbutton btnVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
+          }
+        }
+      }
+    }
+  }
+};
+
+/**
+ * Calisana bagli yeni Taslak izin talebi olusturur (kaydetmez).
+ * @param $Calisan Talep sahibi
+ * @returns Yeni taslak talep
+ */
+create or modify microflow "Izin"."SUB_Izin_YeniTaslak" (
+  $Calisan: IK_Temel.Calisan
+)
+returns Izin.IzinTalebi as $Talep
+folder 'Islemler'
+begin
+  $Talep = create Izin.IzinTalebi (Durum = Ortak.TalepDurumu.Taslak, YarimGun = false, Izin.IzinTalebi_Calisan = $Calisan);
+  return $Talep;
+end;
+
+/**
+ * Yeni izin talebi: oturumdaki kullanicinin Calisan kaydina bagli Taslak talep olusturur (kaydetmez)
+ * ve Izin_Talep sayfasini acar.
+ */
+create or modify microflow "Izin"."ACT_Izin_Yeni" ()
+folder 'Islemler'
+begin
+  $Ben = call microflow Izin.SUB_Izin_OturumCalisani();
+  if $Ben = empty then
+    show message 'Kullanıcınız bir çalışan kaydına bağlı değil; izin talebi oluşturamazsınız. İK ile iletişime geçiniz.' type Error;
+    return;
+  end if;
+  $Talep = call microflow Izin.SUB_Izin_YeniTaslak(Calisan = $Ben);
+  show page Izin.Izin_Talep (IzinTalebi = $Talep);
+end;
+
+/** Ret gerekcesi popup'i (yonetici veya IK). */
+create or modify page "Izin"."Izin_Reddet" folder 'Sayfa' (
+  Title: 'Talebi reddet',
+  Layout: Atlas_Core.PopupLayout,
+  PopupResizable: true,
+  PopupCloseAction: btnRetVazgec,
+  Params: ( $IzinTalebi: Izin.IzinTalebi )
+) {
+  layoutgrid lgRet {
+    row {
+      column (DesktopWidth: AutoFill) {
+        dataview dvRet (DataSource: $IzinTalebi) {
+          textarea taRetGerekcesi (Label: 'Ret gerekçesi', Attribute: RetGerekcesi, NumberOfLines: 4)
+          footer {
+            actionbutton btnRetOnay (
+              Caption: 'Reddet',
+              Action: call microflow Izin.ACT_Izin_Reddet(IzinTalebi = $IzinTalebi),
+              ButtonStyle: Danger
+            )
+            actionbutton btnRetVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Talep detayi: bilgiler, durum, ret gerekcesi; role ve duruma gore Onayla / Reddet / Iptal. */
+create or modify page "Izin"."Izin_Detay" folder 'Sayfa' (
+  Title: 'İzin talebi',
+  Layout: Atlas_Core.Atlas_Default,
+  Params: ( $IzinTalebi: Izin.IzinTalebi )
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnDetayBaslik (Class: 'pageheader') {
+          dynamictext txtDetayBaslik (Content: 'İzin talebi', RenderMode: H2, Class: 'pageheader-title')
+        }
+        dataview dvDetay (DataSource: $IzinTalebi, Editable: Never, ReadOnlyStyle: Text) {
+          dynamictext txtDetayDurum (
+            Content: '{1}',
+            ContentParams: ({1} = Durum),
+            DynamicClasses: 'badge ' + (if $currentObject/Durum = Ortak.TalepDurumu.Onaylandi then 'label-success' else if $currentObject/Durum = Ortak.TalepDurumu.Reddedildi then 'label-danger' else if $currentObject/Durum = Ortak.TalepDurumu.Bekliyor then 'label-warning' else if $currentObject/Durum = Ortak.TalepDurumu.YoneticiOnayladi then 'label-info' else 'label-secondary'),
+            DesignProperties: ('Spacing': ('margin-bottom': 'M'))
+          )
+          dataview dvCalisan (DataSource: $currentObject/Izin.IzinTalebi_Calisan) {
+            dynamictext txtCalisan (Content: 'Çalışan: {1} {2} ({3})', ContentParams: ({1} = Ad, {2} = Soyad, {3} = SicilNo))
+          }
+          dataview dvTur (DataSource: $currentObject/Izin.IzinTalebi_IzinTuru) {
+            dynamictext txtTur (Content: 'İzin türü: {1}', ContentParams: ({1} = Ad))
+          }
+          container ctnDetayTarih (Class: 'mx-detay-satir', DesignProperties: ('Spacing': ('margin-bottom': 'S'))) {
+            dynamictext txtDetayTarih (
+              Content: 'Tarih: {1} – {2}',
+              ContentParams: ({1} = Baslangic format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy'), {2} = Bitis format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy'))
+            )
+          }
+          container ctnDetayGun (Class: 'mx-detay-satir', DesignProperties: ('Spacing': ('margin-bottom': 'S'))) {
+            dynamictext txtDetayGun (
+              Content: 'İş günü: {1}{2}',
+              ContentParams: ({1} = GunSayisi format (decimalPrecision: -1, groupDigits: false), {2} = if $currentObject/YarimGun then ' (yarım gün)' else '')
+            )
+          }
+          container ctnDetayTalepTarihi (Class: 'mx-detay-satir', Visible: $currentObject/TalepTarihi != empty, DesignProperties: ('Spacing': ('margin-bottom': 'S'))) {
+            dynamictext txtDetayTalepTarihi (
+              Content: 'Talep tarihi: {1}',
+              ContentParams: ({1} = TalepTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy HH:mm'))
+            )
+          }
+          dataview dvOnaylayan (DataSource: $currentObject/Izin.IzinTalebi_Onaylayan) {
+            dynamictext txtOnaylayan (Content: 'Son işlem yapan: {1} {2}', ContentParams: ({1} = Ad, {2} = Soyad))
+          }
+          container ctnDetayAciklama (Class: 'mx-detay-satir', Visible: $currentObject/Aciklama != empty and trim($currentObject/Aciklama) != '', DesignProperties: ('Spacing': ('margin-bottom': 'S'))) {
+            dynamictext txtDetayAciklama (
+              Content: 'Açıklama: {1}',
+              ContentParams: ({1} = Aciklama)
+            )
+          }
+          container ctnRetGerekcesi (Class: 'alert alert-danger', Visible: Durum in (Reddedildi), DesignProperties: ('Spacing': ('margin-top': 'M'))) {
+            dynamictext txtDetayRet (Content: 'Ret gerekçesi: {1}', ContentParams: ({1} = RetGerekcesi))
+          }
+        }
+        dataview dvYetki (DataSource: microflow Izin.DS_Izin_TalepYetkisi(IzinTalebi = $IzinTalebi)) {
+          container ctnButonlar (DesignProperties: ('Spacing': ('margin-top': 'M'))) {
+            actionbutton btnYoneticiOnayla (
+              Caption: 'Onayla',
+              Action: call microflow Izin.ACT_Izin_YoneticiOnayla(IzinTalebi = $IzinTalebi),
+              ButtonStyle: Success,
+              Visible: $currentObject/TalebinYoneticisiMi and $IzinTalebi/Durum = Ortak.TalepDurumu.Bekliyor
+            )
+            actionbutton btnIKOnayla (
+              Caption: 'İK onayı ver',
+              Action: call microflow Izin.ACT_Izin_IKOnayla(IzinTalebi = $IzinTalebi),
+              ButtonStyle: Success,
+              Visible: $currentObject/IKMi and not($currentObject/SahibiMi) and $IzinTalebi/Durum = Ortak.TalepDurumu.YoneticiOnayladi
+            )
+            actionbutton btnReddet (
+              Caption: 'Reddet',
+              Action: show page Izin.Izin_Reddet(IzinTalebi = $IzinTalebi),
+              ButtonStyle: Danger,
+              Visible: ($currentObject/TalebinYoneticisiMi and $IzinTalebi/Durum = Ortak.TalepDurumu.Bekliyor) or ($currentObject/IKMi and not($currentObject/SahibiMi) and $IzinTalebi/Durum = Ortak.TalepDurumu.YoneticiOnayladi),
+              DesignProperties: ('Spacing': ('margin-left': 'S'))
+            )
+            actionbutton btnFormIndir (
+              Caption: 'İzin formu (PDF)',
+              Action: call microflow Izin.ACT_Izin_FormIndir(IzinTalebi = $IzinTalebi),
+              ButtonStyle: Default,
+              Icon: Atlas_Core.Atlas."download-bottom",
+              Visible: ($currentObject/SahibiMi or $currentObject/TalebinYoneticisiMi or $currentObject/IKMi) and $IzinTalebi/Durum = Ortak.TalepDurumu.Onaylandi
+            )
+            actionbutton btnDetayIptal (
+              Caption: 'Talebi iptal et',
+              Action: call microflow Izin.ACT_Izin_Iptal(IzinTalebi = $IzinTalebi) with (
+                Confirmation: 'Bu izin talebini iptal etmek istiyor musunuz?', ProceedCaption: 'İptal et', CancelCaption: 'Vazgeç'),
+              Visible: $currentObject/SahibiMi and ($IzinTalebi/Durum = Ortak.TalepDurumu.Taslak or $IzinTalebi/Durum = Ortak.TalepDurumu.Bekliyor or $IzinTalebi/Durum = Ortak.TalepDurumu.YoneticiOnayladi),
+              DesignProperties: ('Spacing': ('margin-left': 'S'))
+            )
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Calisanin kendi izin sayfasi: bu yilin bakiyesi ve talepleri. */
+create or modify page "Izin"."Izinlerim" folder 'Sayfa' (
+  Title: 'İzinlerim',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'izinlerim'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnBaslik (Class: 'pageheader') {
+          dynamictext txtBaslik (Content: 'İzinlerim', RenderMode: H2, Class: 'pageheader-title')
+        }
+        dataview dvOzet (DataSource: microflow Izin.DS_Izin_BakiyeOzeti) {
+          dynamictext txtYil (Content: '{1} yılı yıllık izin bakiyesi', ContentParams: ({1} = toString($currentObject/Yil)), RenderMode: H4)
+          layoutgrid lgOzet {
+            row {
+              column (DesktopWidth: 3, TabletWidth: 6, PhoneWidth: 6) {
+                container ctnHak (Class: 'card') {
+                  dynamictext txtHakBaslik (Content: 'Hak edilen', Class: 'text-muted')
+                  dynamictext txtHak (Content: '{1} gün', ContentParams: ({1} = HakEdilen format (decimalPrecision: -1, groupDigits: false)), RenderMode: H3)
+                }
+              }
+              column (DesktopWidth: 3, TabletWidth: 6, PhoneWidth: 6) {
+                container ctnDevreden (Class: 'card') {
+                  dynamictext txtDevredenBaslik (Content: 'Devreden', Class: 'text-muted')
+                  dynamictext txtDevreden (Content: '{1} gün', ContentParams: ({1} = Devreden format (decimalPrecision: -1, groupDigits: false)), RenderMode: H3)
+                }
+              }
+              column (DesktopWidth: 3, TabletWidth: 6, PhoneWidth: 6) {
+                container ctnKullanilan (Class: 'card') {
+                  dynamictext txtKullanilanBaslik (Content: 'Kullanılan', Class: 'text-muted')
+                  dynamictext txtKullanilan (Content: '{1} gün', ContentParams: ({1} = Kullanilan format (decimalPrecision: -1, groupDigits: false)), RenderMode: H3)
+                }
+              }
+              column (DesktopWidth: 3, TabletWidth: 6, PhoneWidth: 6) {
+                container ctnKalan (Class: 'card') {
+                  dynamictext txtKalanBaslik (Content: 'Kalan', Class: 'text-muted')
+                  dynamictext txtKalan (Content: '{1} gün', ContentParams: ({1} = Kalan format (decimalPrecision: -1, groupDigits: false)), RenderMode: H3, Class: 'text-success')
+                }
+              }
+            }
+          }
+          dynamictext txtBekleyen (
+            Content: 'Onay bekleyen yıllık izin talepleriniz: {1} gün',
+            ContentParams: ({1} = OnayBekleyen format (decimalPrecision: -1, groupDigits: false)),
+            Class: 'text-muted',
+            Visible: $currentObject/OnayBekleyen > 0
+          )
+        }
+        actionbutton btnYeni (
+          Caption: 'Yeni izin talebi',
+          Action: call microflow Izin.ACT_Izin_Yeni,
+          ButtonStyle: Primary,
+          Icon: 'Atlas_Core.Atlas_Filled.add',
+          DesignProperties: ('Spacing': ('margin-top': 'M', 'margin-bottom': 'M'))
+        )
+        datagrid dgTaleplerim (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          Class: 'hide-phone',
+          DataSource: database from Izin.IzinTalebi where [Izin.IzinTalebi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'] sort by Baslangic desc,
+          onClick: show page Izin.Izin_Detay(IzinTalebi = $currentObject)
+        ) {
+          column (Attribute: IzinTalebi_IzinTuru/Ad, Caption: 'İzin türü')
+          column (Caption: 'Başlangıç', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = Baslangic format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+          column (Caption: 'Bitiş', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = Bitis format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+          column (Caption: 'Gün', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = GunSayisi format (decimalPrecision: -1, groupDigits: false)))
+          column (Attribute: Durum, Caption: 'Durum', ShowContentAs: customContent) {
+            dynamictext txtDurum (
+              Content: '{1}',
+              ContentParams: ({1} = Durum),
+              DynamicClasses: 'badge ' + (if $currentObject/Durum = Ortak.TalepDurumu.Onaylandi then 'label-success' else if $currentObject/Durum = Ortak.TalepDurumu.Reddedildi then 'label-danger' else if $currentObject/Durum = Ortak.TalepDurumu.Bekliyor then 'label-warning' else if $currentObject/Durum = Ortak.TalepDurumu.YoneticiOnayladi then 'label-info' else 'label-secondary')
+            )
+            dropdownfilter ddfDurum
+          }
+          column (Attribute: Durum, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+            linkbutton lbDetay (Caption: 'Detay', Action: show page Izin.Izin_Detay(IzinTalebi = $currentObject))
+            linkbutton lbDuzenle (
+              Caption: 'Düzenle',
+              Action: show page Izin.Izin_Talep(IzinTalebi = $currentObject),
+              Visible: Durum in (Taslak),
+              DesignProperties: ('Spacing': ('margin-left': 'S'))
+            )
+            linkbutton lbIptal (
+              Caption: 'İptal',
+              Action: call microflow Izin.ACT_Izin_Iptal(IzinTalebi = $currentObject) with (
+                Confirmation: 'Bu izin talebini iptal etmek istiyor musunuz?', ProceedCaption: 'İptal et', CancelCaption: 'Vazgeç'),
+              Visible: Durum in (Taslak, Bekliyor, YoneticiOnayladi),
+              DesignProperties: ('Spacing': ('margin-left': 'S'))
+            )
+          }
+        }
+        listview lvTaleplerimMobil (
+          DataSource: database from Izin.IzinTalebi where [Izin.IzinTalebi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'] sort by Baslangic desc,
+          Class: 'hide-tablet hide-desktop'
+        ) {
+          container ctnTaleplerimMobilKart (
+            Class: 'card',
+            OnClick: show page Izin.Izin_Detay(IzinTalebi = $currentObject),
+            DesignProperties: ('Spacing': ('margin-bottom': 'S'))
+          ) {
+            dataview dvTaleplerimMobilTur (DataSource: $currentObject/Izin.IzinTalebi_IzinTuru) {
+              dynamictext txtTaleplerimMobilTur (Content: '{1}', ContentParams: ({1} = Ad), RenderMode: H5)
+            }
+            container ctnTaleplerimMobilTarih (DesignProperties: ('Spacing': ('margin-bottom': 'S'))) {
+              dynamictext txtTaleplerimMobilTarih (Content: '{1} – {2} · {3} gün', ContentParams: ({1} = Baslangic format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy'), {2} = Bitis format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy'), {3} = GunSayisi format (decimalPrecision: -1, groupDigits: false)))
+            }
+            dynamictext txtTaleplerimMobilDurum (Content: '{1}', ContentParams: ({1} = Durum), DynamicClasses: 'badge ' + (if $currentObject/Durum = Ortak.TalepDurumu.Onaylandi then 'label-success' else if $currentObject/Durum = Ortak.TalepDurumu.Reddedildi then 'label-danger' else if $currentObject/Durum = Ortak.TalepDurumu.Bekliyor then 'label-warning' else if $currentObject/Durum = Ortak.TalepDurumu.YoneticiOnayladi then 'label-info' else 'label-secondary'))
+          }
+        }
+      }
+    }
+  }
+};
+
+-- ===================== Sayfalar: yonetici / IK onay listesi =====================
+
+/** Onay bekleyenler: Yonetici -> ekibinin Bekliyor talepleri; IK -> tum YoneticiOnayladi talepleri. */
+create or modify page "Izin"."Izin_OnayBekleyenler" folder 'Sayfa' (
+  Title: 'Onay bekleyen izinler',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'izin-onay'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnOnayBaslik (Class: 'pageheader') {
+          dynamictext txtOnayBaslik (Content: 'Onay bekleyen izinler', RenderMode: H2, Class: 'pageheader-title')
+        }
+        container ctnYonetici (Visible: roles (Izin.Yonetici), DesignProperties: ('Spacing': ('margin-bottom': 'L'))) {
+          dynamictext txtYoneticiBaslik (Content: 'Ekibimin onay bekleyen talepleri', RenderMode: H4)
+          datagrid dgEkip (
+            Pagination: loadMore,
+            LoadMoreButtonCaption: 'Daha fazla göster',
+            Class: 'hide-phone',
+            DataSource: database from Izin.IzinTalebi where [Durum = 'Bekliyor' and Izin.IzinTalebi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Yonetici/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'] sort by Baslangic asc,
+            onClick: show page Izin.Izin_Detay(IzinTalebi = $currentObject)
+          ) {
+            column (Attribute: IzinTalebi_Calisan/Ad, Caption: 'Ad')
+            column (Attribute: IzinTalebi_Calisan/Soyad, Caption: 'Soyad')
+            column (Attribute: IzinTalebi_IzinTuru/Ad, Caption: 'İzin türü')
+            column (Caption: 'Başlangıç', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = Baslangic format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+            column (Caption: 'Bitiş', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = Bitis format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+            column (Caption: 'Gün', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = GunSayisi format (decimalPrecision: -1, groupDigits: false)))
+            column (Attribute: Durum, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+              linkbutton lbEkipDetay (Caption: 'İncele', Action: show page Izin.Izin_Detay(IzinTalebi = $currentObject))
+            }
+          }
+          listview lvEkipMobil (
+            DataSource: database from Izin.IzinTalebi where [Durum = 'Bekliyor' and Izin.IzinTalebi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Yonetici/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'] sort by Baslangic asc,
+            Class: 'hide-tablet hide-desktop'
+          ) {
+            container ctnEkipMobilKart (
+              Class: 'card',
+              OnClick: show page Izin.Izin_Detay(IzinTalebi = $currentObject),
+              DesignProperties: ('Spacing': ('margin-bottom': 'S'))
+            ) {
+              dataview dvEkipMobilKisi (DataSource: $currentObject/Izin.IzinTalebi_Calisan) {
+                dynamictext txtEkipMobilKisi (Content: '{1} {2}', ContentParams: ({1} = Ad, {2} = Soyad), RenderMode: H5)
+              }
+              dataview dvEkipMobilTur (DataSource: $currentObject/Izin.IzinTalebi_IzinTuru) {
+                dynamictext txtEkipMobilTur (Content: '{1}', ContentParams: ({1} = Ad), RenderMode: Text)
+              }
+              container ctnEkipMobilTarih (DesignProperties: ('Spacing': ('margin-bottom': 'S'))) {
+                dynamictext txtEkipMobilTarih (Content: '{1} – {2} · {3} gün', ContentParams: ({1} = Baslangic format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy'), {2} = Bitis format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy'), {3} = GunSayisi format (decimalPrecision: -1, groupDigits: false)))
+              }
+              dynamictext txtEkipMobilDurum (Content: '{1}', ContentParams: ({1} = Durum), DynamicClasses: 'badge ' + (if $currentObject/Durum = Ortak.TalepDurumu.Onaylandi then 'label-success' else if $currentObject/Durum = Ortak.TalepDurumu.Reddedildi then 'label-danger' else if $currentObject/Durum = Ortak.TalepDurumu.Bekliyor then 'label-warning' else if $currentObject/Durum = Ortak.TalepDurumu.YoneticiOnayladi then 'label-info' else 'label-secondary'))
+            }
+          }
+        }
+        container ctnIK (Visible: roles (Izin.IKUzmani)) {
+          dynamictext txtIKBaslik (Content: 'İK onayı bekleyen talepler', RenderMode: H4)
+          datagrid dgIK (
+            Pagination: loadMore,
+            LoadMoreButtonCaption: 'Daha fazla göster',
+            Class: 'hide-phone',
+            DataSource: database from Izin.IzinTalebi where [Durum = 'YoneticiOnayladi'] sort by Baslangic asc,
+            onClick: show page Izin.Izin_Detay(IzinTalebi = $currentObject)
+          ) {
+            column (Attribute: IzinTalebi_Calisan/Ad, Caption: 'Ad')
+            column (Attribute: IzinTalebi_Calisan/Soyad, Caption: 'Soyad')
+            column (Attribute: IzinTalebi_IzinTuru/Ad, Caption: 'İzin türü')
+            column (Caption: 'Başlangıç', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = Baslangic format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+            column (Caption: 'Bitiş', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = Bitis format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+            column (Caption: 'Gün', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = GunSayisi format (decimalPrecision: -1, groupDigits: false)))
+            column (Attribute: IzinTalebi_Onaylayan/Ad, Caption: 'Yönetici onayı')
+            column (Attribute: Durum, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+              linkbutton lbIKDetay (Caption: 'İncele', Action: show page Izin.Izin_Detay(IzinTalebi = $currentObject))
+            }
+          }
+          listview lvIKMobil (
+            DataSource: database from Izin.IzinTalebi where [Durum = 'YoneticiOnayladi'] sort by Baslangic asc,
+            Class: 'hide-tablet hide-desktop'
+          ) {
+            container ctnIKMobilKart (
+              Class: 'card',
+              OnClick: show page Izin.Izin_Detay(IzinTalebi = $currentObject),
+              DesignProperties: ('Spacing': ('margin-bottom': 'S'))
+            ) {
+              dataview dvIKMobilKisi (DataSource: $currentObject/Izin.IzinTalebi_Calisan) {
+                dynamictext txtIKMobilKisi (Content: '{1} {2}', ContentParams: ({1} = Ad, {2} = Soyad), RenderMode: H5)
+              }
+              dataview dvIKMobilTur (DataSource: $currentObject/Izin.IzinTalebi_IzinTuru) {
+                dynamictext txtIKMobilTur (Content: '{1}', ContentParams: ({1} = Ad), RenderMode: Text)
+              }
+              container ctnIKMobilTarih (DesignProperties: ('Spacing': ('margin-bottom': 'S'))) {
+                dynamictext txtIKMobilTarih (Content: '{1} – {2} · {3} gün', ContentParams: ({1} = Baslangic format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy'), {2} = Bitis format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy'), {3} = GunSayisi format (decimalPrecision: -1, groupDigits: false)))
+              }
+              dynamictext txtIKMobilDurum (Content: '{1}', ContentParams: ({1} = Durum), DynamicClasses: 'badge ' + (if $currentObject/Durum = Ortak.TalepDurumu.Onaylandi then 'label-success' else if $currentObject/Durum = Ortak.TalepDurumu.Reddedildi then 'label-danger' else if $currentObject/Durum = Ortak.TalepDurumu.Bekliyor then 'label-warning' else if $currentObject/Durum = Ortak.TalepDurumu.YoneticiOnayladi then 'label-info' else 'label-secondary'))
+            }
+          }
+        }
+      }
+    }
+  }
+};
+
+-- ===================== Sayfalar: IK tanimlari ve tum talepler =====================
+
+/** Izin turu ekle / duzenle (popup). */
+create or modify page "Izin"."IzinTuru_NewEdit" folder 'Sayfa/IK' (
+  Title: 'İzin türü',
+  Layout: Atlas_Core.PopupLayout,
+  PopupResizable: true,
+  PopupCloseAction: btnTurVazgec,
+  Params: ( $IzinTuru: Izin.IzinTuru )
+) {
+  layoutgrid lgIzinTuru {
+    row {
+      column (DesktopWidth: AutoFill) {
+        dataview dvIzinTuru (DataSource: $IzinTuru) {
+          textbox tbTurAd (Label: 'Ad', Attribute: Ad)
+          textbox tbTurMaksGun (Label: 'Azami gün (0 = sınırsız)', Attribute: MaksGun)
+          checkbox chkTurYillik (Label: 'Yıllık izin', Attribute: YillikIzinMi)
+          checkbox chkTurUcretli (Label: 'Ücretli', Attribute: UcretliMi)
+          checkbox chkTurBelge (Label: 'Belge gerekli', Attribute: BelgeGerekli)
+          checkbox chkTurIK (Label: 'İK onayı gerekli', Attribute: IKOnayiGerekli)
+          checkbox chkTurGecmis (Label: 'Geçmiş tarihli talep edilebilir (ör. raporlu izin)', Attribute: GecmisTarihliOlabilir)
+          footer {
+            actionbutton btnTurKaydet (Caption: 'Kaydet', Action: save changes close page, ButtonStyle: Primary)
+            actionbutton btnTurVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Izin turleri listesi (IK). */
+create or modify page "Izin"."IzinTuru_Overview" folder 'Sayfa/IK' (
+  Title: 'İzin türleri',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'izin-turleri'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnTurBaslik (Class: 'pageheader') {
+          dynamictext txtTurBaslik (Content: 'İzin türleri', RenderMode: H2, Class: 'pageheader-title')
+        }
+        datagrid dgIzinTuru (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from Izin.IzinTuru sort by Ad asc,
+          onClick: show page Izin.IzinTuru_NewEdit(IzinTuru = $currentObject)
+        ) {
+          controlbar {
+            actionbutton btnTurYeni (
+              Caption: 'Yeni izin türü',
+              Action: create object Izin.IzinTuru then show page Izin.IzinTuru_NewEdit,
+              ButtonStyle: Primary,
+              DesignProperties: ('Spacing': ('margin-bottom': 'S'))
+            )
+          }
+          column (Attribute: Ad, Caption: 'Ad') {
+            textfilter tfTurAd
+          }
+          column (Attribute: YillikIzinMi, Caption: 'Yıllık')
+          column (Attribute: UcretliMi, Caption: 'Ücretli')
+          column (Attribute: BelgeGerekli, Caption: 'Belge')
+          column (Attribute: IKOnayiGerekli, Caption: 'İK onayı')
+          column (Attribute: GecmisTarihliOlabilir, Caption: 'Geçmiş tarih')
+          column (Attribute: MaksGun, Caption: 'Azami gün')
+          column (Attribute: Ad, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+            linkbutton lbTurDuzenle (Action: show page Izin.IzinTuru_NewEdit(IzinTuru = $currentObject), Icon: 'Atlas_Core.Atlas_Filled.pencil')
+            linkbutton lbTurSil (
+              Action: delete,
+              Icon: 'Atlas_Core.Atlas_Filled.trash-can',
+              DesignProperties: ('Spacing': ('margin-left': 'M'))
+            )
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Resmi tatil ekle / duzenle (popup). */
+create or modify page "Izin"."ResmiTatil_NewEdit" folder 'Sayfa/IK' (
+  Title: 'Resmi tatil',
+  Layout: Atlas_Core.PopupLayout,
+  PopupResizable: true,
+  PopupCloseAction: btnTatilVazgec,
+  Params: ( $ResmiTatil: Izin.ResmiTatil )
+) {
+  layoutgrid lgTatil {
+    row {
+      column (DesktopWidth: AutoFill) {
+        dataview dvTatil (DataSource: $ResmiTatil) {
+          datepicker dpTatilTarih (Label: 'Tarih', Attribute: Tarih)
+          textbox tbTatilAd (Label: 'Ad', Attribute: Ad)
+          checkbox chkTatilYarim (Label: 'Yarım gün (arife)', Attribute: YarimGun)
+          footer {
+            actionbutton btnTatilKaydet (Caption: 'Kaydet', Action: save changes close page, ButtonStyle: Primary)
+            actionbutton btnTatilVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Resmi tatiller listesi (IK). */
+create or modify page "Izin"."ResmiTatil_Overview" folder 'Sayfa/IK' (
+  Title: 'Resmi tatiller',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'resmi-tatiller'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnTatilBaslik (Class: 'pageheader') {
+          dynamictext txtTatilBaslik (Content: 'Resmi tatiller', RenderMode: H2, Class: 'pageheader-title')
+        }
+        datagrid dgTatil (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from Izin.ResmiTatil sort by Tarih asc,
+          onClick: show page Izin.ResmiTatil_NewEdit(ResmiTatil = $currentObject)
+        ) {
+          controlbar {
+            actionbutton btnTatilYeni (
+              Caption: 'Yeni resmi tatil',
+              Action: create object Izin.ResmiTatil then show page Izin.ResmiTatil_NewEdit,
+              ButtonStyle: Primary,
+              DesignProperties: ('Spacing': ('margin-bottom': 'S'))
+            )
+          }
+          column (Attribute: Tarih, Caption: 'Tarih', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = Tarih format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy'))) {
+            datefilter dfTatil
+          }
+          column (Attribute: Ad, Caption: 'Ad') {
+            textfilter tfTatilAd
+          }
+          column (Attribute: YarimGun, Caption: 'Yarım gün')
+          column (Attribute: Ad, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+            linkbutton lbTatilDuzenle (Action: show page Izin.ResmiTatil_NewEdit(ResmiTatil = $currentObject), Icon: 'Atlas_Core.Atlas_Filled.pencil')
+            linkbutton lbTatilSil (
+              Action: delete,
+              Icon: 'Atlas_Core.Atlas_Filled.trash-can',
+              DesignProperties: ('Spacing': ('margin-left': 'M'))
+            )
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Tum izin talepleri (IK): sutun filtreli liste. */
+create or modify page "Izin"."Tum_IzinTalepleri" folder 'Sayfa/IK' (
+  Title: 'Tüm izin talepleri',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'tum-izin-talepleri'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnTumBaslik (Class: 'pageheader') {
+          dynamictext txtTumBaslik (Content: 'Tüm izin talepleri', RenderMode: H2, Class: 'pageheader-title')
+        }
+        datagrid dgTum (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from Izin.IzinTalebi sort by Baslangic desc,
+          onClick: show page Izin.Izin_Detay(IzinTalebi = $currentObject)
+        ) {
+          column (Attribute: IzinTalebi_Calisan/SicilNo, Caption: 'Sicil') {
+            textfilter tfTumSicil
+          }
+          column (Attribute: IzinTalebi_Calisan/Ad, Caption: 'Ad') {
+            textfilter tfTumAd
+          }
+          column (Attribute: IzinTalebi_Calisan/Soyad, Caption: 'Soyad') {
+            textfilter tfTumSoyad
+          }
+          column (Attribute: IzinTalebi_IzinTuru/Ad, Caption: 'İzin türü') {
+            textfilter tfTumTur
+          }
+          column (Attribute: Baslangic, Caption: 'Başlangıç', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = Baslangic format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy'))) {
+            datefilter dfTumBaslangic
+          }
+          column (Attribute: Bitis, Caption: 'Bitiş', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = Bitis format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy'))) {
+            datefilter dfTumBitis
+          }
+          column (Attribute: GunSayisi, Caption: 'Gün') {
+            numberfilter nfTumGun
+          }
+          column (Attribute: Durum, Caption: 'Durum', ShowContentAs: customContent) {
+            dynamictext txtTumDurum (
+              Content: '{1}',
+              ContentParams: ({1} = Durum),
+              DynamicClasses: 'badge ' + (if $currentObject/Durum = Ortak.TalepDurumu.Onaylandi then 'label-success' else if $currentObject/Durum = Ortak.TalepDurumu.Reddedildi then 'label-danger' else if $currentObject/Durum = Ortak.TalepDurumu.Bekliyor then 'label-warning' else if $currentObject/Durum = Ortak.TalepDurumu.YoneticiOnayladi then 'label-info' else 'label-secondary')
+            )
+            dropdownfilter ddfTumDurum
+          }
+        }
+      }
+    }
+  }
+};
+
+-- ===================== Erisimler =====================
+grant execute on microflow Izin.ACT_Izin_Yeni to Izin.Calisan;
+grant execute on microflow Izin.DS_Izin_BakiyeOzeti to Izin.Calisan;
+grant execute on microflow Izin.DS_Izin_TalepYetkisi to Izin.Calisan;
+
+grant view on page Izin.Izinlerim to Izin.Calisan;
+grant view on page Izin.Izin_Talep to Izin.Calisan;
+grant view on page Izin.Izin_Detay to Izin.Calisan, Izin.Yonetici, Izin.IKUzmani;
+grant view on page Izin.Izin_Reddet to Izin.Yonetici, Izin.IKUzmani;
+grant view on page Izin.Izin_OnayBekleyenler to Izin.Yonetici, Izin.IKUzmani;
+grant view on page Izin.IzinTuru_Overview to Izin.IKUzmani;
+grant view on page Izin.IzinTuru_NewEdit to Izin.IKUzmani;
+grant view on page Izin.ResmiTatil_Overview to Izin.IKUzmani;
+grant view on page Izin.ResmiTatil_NewEdit to Izin.IKUzmani;
+grant view on page Izin.Tum_IzinTalepleri to Izin.IKUzmani;

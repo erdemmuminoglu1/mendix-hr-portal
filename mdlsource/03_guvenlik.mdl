@@ -1,0 +1,213 @@
+mdl 1;
+-- Modul rolleri, user role'ler ve entity erisim kurallari (docs/GEREKSINIMLER.md "Roller")
+--
+-- "Kendi kaydi"  : Calisan --Calisan_Account--> Administration.Account = [%CurrentUser%]
+-- "Ekibi"        : Calisan --Calisan_Yonetici--> Calisan (yonetici) --Calisan_Account--> [%CurrentUser%]
+-- Yonetici rolu ekibin bordrosunu ve ozluk belgelerini GOREMEZ: Bordro ve Belge modullerinde Yonetici rolu yok.
+
+-- ===================== Modul rolleri =====================
+create or modify module role "IK_Temel"."Calisan" description 'Kendi çalışan kaydını, hareketlerini ve görev tanımını görür';
+create or modify module role "IK_Temel"."Yonetici" description 'Ekibinin çalışan kayıtlarını, hareketlerini ve görev tanımlarını görür';
+create or modify module role "IK_Temel"."IKUzmani" description 'Tüm çalışan kayıtlarını görür ve düzenler';
+-- sistem yoneticisi kullanici hesabi <-> calisan eslestirmesi yapar (16_hesap_eslestirme.mdl).
+create or modify module role "IK_Temel"."HesapYoneticisi" description 'Çalışanlara kullanıcı hesabı bağlar (yalnızca sicil, ad, soyad, aktif görür)';
+
+create or modify module role "Izin"."Calisan" description 'Kendi izin taleplerini ve bakiyesini yönetir';
+create or modify module role "Izin"."Yonetici" description 'Ekibinin izin taleplerini görür, onaylar/reddeder';
+create or modify module role "Izin"."IKUzmani" description 'Tüm izin kayıtlarını ve tanımlarını yönetir';
+
+create or modify module role "Bordro"."Calisan" description 'Yalnızca kendi bordrolarını görür';
+create or modify module role "Bordro"."IKUzmani" description 'Bordro yükler ve tüm bordroları yönetir';
+
+create or modify module role "Belge"."Calisan" description 'Kendi belge ve bilgi değişikliği taleplerini, özlük belgelerini görür';
+create or modify module role "Belge"."IKUzmani" description 'Tüm belge taleplerini ve özlük belgelerini yönetir';
+
+create or modify module role "Icerik"."Calisan" description 'Yayındaki duyuruları okur, okuma kaydı oluşturur';
+create or modify module role "Icerik"."IKUzmani" description 'Duyuru yayınlar, okuma kayıtlarını izler';
+
+create or modify module role "Ortak"."IKUzmani" description 'Denetim kayıtlarını okur';
+create or modify module role "Ortak"."SistemYoneticisi" description 'Denetim kayıtlarını okur (sistem yöneticisi)';
+
+-- ===================== User role'ler =====================
+create or modify user role "Calisan" (
+  ModuleRoles: (System.User, Administration.User, FeedbackModule.User, MyFirstModule.User,
+                IK_Temel.Calisan, Izin.Calisan, Bordro.Calisan, Belge.Calisan, Icerik.Calisan),
+  Description: 'Çalışan self servis',
+  CheckSecurity: true
+);
+
+create or modify user role "Yonetici" (
+  ModuleRoles: (System.User, Administration.User, FeedbackModule.User, MyFirstModule.User,
+                IK_Temel.Calisan, Izin.Calisan, Bordro.Calisan, Belge.Calisan, Icerik.Calisan,
+                IK_Temel.Yonetici, Izin.Yonetici),
+  Description: 'Çalışan + ekip yöneticisi',
+  CheckSecurity: true
+);
+
+create or modify user role "IK" (
+  ModuleRoles: (System.User, Administration.User, FeedbackModule.User, MyFirstModule.User,
+                IK_Temel.Calisan, Izin.Calisan, Bordro.Calisan, Belge.Calisan, Icerik.Calisan,
+                IK_Temel.IKUzmani, Izin.IKUzmani, Bordro.IKUzmani, Belge.IKUzmani, Icerik.IKUzmani, Ortak.IKUzmani),
+  Description: 'Çalışan + İK uzmanı',
+  CheckSecurity: true
+);
+
+create or modify user role "Admin" (
+  ModuleRoles: (System.Administrator, Administration.Administrator, MyFirstModule.User, Ortak.SistemYoneticisi,
+                IK_Temel.HesapYoneticisi),
+  Description: 'Sistem yöneticisi: kullanıcılar ve ayarlar',
+  ManageAllRoles: true,
+  CheckSecurity: true
+);
+
+-- ===================== IK_Temel erisim kurallari =====================
+grant read * on entity "IK_Temel"."Birim" to "IK_Temel"."Calisan";
+-- olusturma/silme yalnizca 17_birim_pozisyon.mdl microflow'lariyla; IK duzenleme popup'inda alanlari yazar.
+revoke create, delete on entity "IK_Temel"."Birim" from "IK_Temel"."IKUzmani";
+grant read *, write * on entity "IK_Temel"."Birim" to "IK_Temel"."IKUzmani";
+
+grant read * on entity "IK_Temel"."Pozisyon" to "IK_Temel"."Calisan";
+-- olusturma/silme yalnizca 17_birim_pozisyon.mdl microflow'lariyla; IK duzenleme popup'inda alanlari yazar.
+revoke create, delete on entity "IK_Temel"."Pozisyon" from "IK_Temel"."IKUzmani";
+grant read *, write * on entity "IK_Temel"."Pozisyon" to "IK_Temel"."IKUzmani";
+
+grant read * on entity "IK_Temel"."GorevTanimi" to "IK_Temel"."Calisan"
+  where [IK_Temel.GorevTanimi_Pozisyon/IK_Temel.Pozisyon/IK_Temel.Calisan_Pozisyon/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+grant read * on entity "IK_Temel"."GorevTanimi" to "IK_Temel"."Yonetici"
+  where [IK_Temel.GorevTanimi_Pozisyon/IK_Temel.Pozisyon/IK_Temel.Calisan_Pozisyon/IK_Temel.Calisan/IK_Temel.Calisan_Yonetici/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+-- olusturma/silme yalnizca 14_ik_yonetim.mdl microflow'lariyla; IK duzenleme sayfasinda alanlari yazar.
+revoke create, delete on entity "IK_Temel"."GorevTanimi" from "IK_Temel"."IKUzmani";
+grant read *, write * on entity "IK_Temel"."GorevTanimi" to "IK_Temel"."IKUzmani";
+
+grant read * on entity "IK_Temel"."Calisan" to "IK_Temel"."Calisan"
+  where [IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+grant read * on entity "IK_Temel"."Calisan" to "IK_Temel"."Yonetici"
+  where [IK_Temel.Calisan_Yonetici/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+-- yonetici ekibinin kisisel bilgilerini (adres, IBAN, acil durum) okuyamaz; kendi kaydini Calisan roluyle okur.
+revoke read (Adres, IBAN, AcilDurumKisisi, AcilDurumTelefon) on entity "IK_Temel"."Calisan" from "IK_Temel"."Yonetici";
+-- olusturma/silme yalnizca 14_ik_yonetim.mdl microflow'lariyla; IK duzenleme sayfasinda alanlari yazar.
+revoke create, delete on entity "IK_Temel"."Calisan" from "IK_Temel"."IKUzmani";
+grant read *, write * on entity "IK_Temel"."Calisan" to "IK_Temel"."IKUzmani";
+
+-- sistem yoneticisi yalnizca eslestirme icin gereken alanlari okur, yalnizca hesap baglantisini yazar.
+grant read (SicilNo, Ad, Soyad, Aktif, Calisan_Account), write (Calisan_Account) on entity "IK_Temel"."Calisan" to "IK_Temel"."HesapYoneticisi";
+
+grant read * on entity "IK_Temel"."CalisanHareketi" to "IK_Temel"."Calisan"
+  where [IK_Temel.CalisanHareketi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+grant read * on entity "IK_Temel"."CalisanHareketi" to "IK_Temel"."Yonetici"
+  where [IK_Temel.CalisanHareketi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Yonetici/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+-- olusturma/silme yalnizca 14_ik_yonetim.mdl microflow'lariyla; IK duzenleme sayfasinda alanlari yazar.
+revoke create, delete on entity "IK_Temel"."CalisanHareketi" from "IK_Temel"."IKUzmani";
+grant read *, write * on entity "IK_Temel"."CalisanHareketi" to "IK_Temel"."IKUzmani";
+
+-- ===================== Izin erisim kurallari =====================
+grant read * on entity "Izin"."IzinTuru" to "Izin"."Calisan";
+grant create, delete, read *, write * on entity "Izin"."IzinTuru" to "Izin"."IKUzmani";
+
+grant read * on entity "Izin"."ResmiTatil" to "Izin"."Calisan";
+grant create, delete, read *, write * on entity "Izin"."ResmiTatil" to "Izin"."IKUzmani";
+
+grant read * on entity "Izin"."IzinBakiyesi" to "Izin"."Calisan"
+  where [Izin.IzinBakiyesi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+grant read * on entity "Izin"."IzinBakiyesi" to "Izin"."Yonetici"
+  where [Izin.IzinBakiyesi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Yonetici/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+grant create, delete, read *, write * on entity "Izin"."IzinBakiyesi" to "Izin"."IKUzmani";
+
+-- Calisan kendi talebini olusturur; Durum/GunSayisi/TalepTarihi/onay alanlari YALNIZCA microflow'larinca
+-- yazilir (microflow'lar entity erisimi uygulamadan calisir). Yonetici ve IK sayfadan yalnizca ret gerekcesini yazar.
+grant create, read *, write (Baslangic, Bitis, YarimGun, Aciklama, IzinTalebi_IzinTuru) on entity "Izin"."IzinTalebi" to "Izin"."Calisan"
+  where [Izin.IzinTalebi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+-- grant mevcut kurala EKLER; ilk kurulumda verilmis durum/onay yazma haklari once geri alinir.
+revoke write (Durum, IzinTalebi_Onaylayan) on entity "Izin"."IzinTalebi" from "Izin"."Yonetici";
+revoke create, write (Baslangic, Bitis, YarimGun, GunSayisi, Aciklama, Durum, TalepTarihi,
+  IzinTalebi_Calisan, IzinTalebi_IzinTuru, IzinTalebi_Onaylayan) on entity "Izin"."IzinTalebi" from "Izin"."IKUzmani";
+grant read *, write (RetGerekcesi) on entity "Izin"."IzinTalebi" to "Izin"."Yonetici"
+  where [Izin.IzinTalebi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Yonetici/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+grant delete, read *, write (RetGerekcesi) on entity "Izin"."IzinTalebi" to "Izin"."IKUzmani";
+
+-- ===================== Bordro erisim kurallari =====================
+grant read * on entity "Bordro"."Bordro" to "Bordro"."Calisan"
+  where [Bordro.Bordro_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+-- bordrolar yalnizca 09_bordro.mdl microflow'lariyla olusur / degisir / silinir
+-- (toplu yukleme, ACT_Bordro_Sil); IK sayfadan yalnizca okur. Ilk kurulumdaki genis haklar geri alinir.
+revoke create, delete, write (Yil, Ay, YuklenmeTarihi, Indirildi, DonemAdi, Name, DeleteAfterDownload, Contents, Size,
+  Bordro_Calisan) on entity "Bordro"."Bordro" from "Bordro"."IKUzmani";
+grant read * on entity "Bordro"."Bordro" to "Bordro"."IKUzmani";
+-- Toplu yukleme ZIP'i: nesneyi DS_Bordro_YeniYukleme olusturur (P4); IK dosyayi secer (yazma), sonucu okur.
+revoke create, delete, write (YuklemeTarihi, ToplamDosya, Eslesen, Degistirilen, Eslesmeyen) on entity "Bordro"."BordroYukleme" from "Bordro"."IKUzmani";
+grant read *, write (Name, Contents, Size, DeleteAfterDownload) on entity "Bordro"."BordroYukleme" to "Bordro"."IKUzmani";
+revoke delete on entity "Bordro"."YuklemeHatasi" from "Bordro"."IKUzmani";
+grant read * on entity "Bordro"."YuklemeHatasi" to "Bordro"."IKUzmani";
+
+-- ===================== Belge erisim kurallari =====================
+-- talebi ACT_Belge_Yeni olusturur; calisan yalnizca tur ve aciklamayi yazar.
+revoke create on entity "Belge"."BelgeTalebi" from "Belge"."Calisan";
+grant read *, write (BelgeTuru, Aciklama) on entity "Belge"."BelgeTalebi" to "Belge"."Calisan"
+  where [Belge.BelgeTalebi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+-- Durum / tarihler / hazir belge yalnizca ACT_Belge_* microflow'larinca yazilir; IK sayfadan
+-- yalnizca ret gerekcesini yazar (Izin'deki kalip). Ilk kurulumdaki genis haklar geri alinir.
+revoke create, delete, write (BelgeTuru, Aciklama, Durum, TalepTarihi, TeslimTarihi, HazirlanmaTarihi,
+  BelgeTalebi_Calisan, BelgeTalebi_HazirBelge) on entity "Belge"."BelgeTalebi" from "Belge"."IKUzmani";
+grant read *, write (RetGerekcesi) on entity "Belge"."BelgeTalebi" to "Belge"."IKUzmani";
+
+-- Hazir belge: talep sahibi (kendi talebine bagli olani) okur/indirir; IK yukler.
+grant read * on entity "Belge"."HazirBelge" to "Belge"."Calisan"
+  where [Belge.BelgeTalebi_HazirBelge/Belge.BelgeTalebi/Belge.BelgeTalebi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+revoke create, delete on entity "Belge"."HazirBelge" from "Belge"."IKUzmani";
+grant read *, write (Name, Contents, Size, DeleteAfterDownload) on entity "Belge"."HazirBelge" to "Belge"."IKUzmani";
+
+grant read * on entity "Belge"."OzlukBelgesi" to "Belge"."Calisan"
+  where [Belge.OzlukBelgesi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+-- ozluk belgesini ACT_Ozluk_YeniBaslat olusturur, ACT_Ozluk_Sil siler; IK popup'ta tur, ozel nitelik,
+-- gecerlilik ve dosyayi yazar.
+revoke create, delete, write (OzlukBelgesi_Calisan) on entity "Belge"."OzlukBelgesi" from "Belge"."IKUzmani";
+grant read *, write (BelgeTuru, OzelNitelikli, GecerlilikTarihi, Name, Contents, Size, DeleteAfterDownload) on entity "Belge"."OzlukBelgesi" to "Belge"."IKUzmani";
+
+-- talebi ACT_BilgiDegisiklik_Yeni olusturur; calisan yalnizca alan ve yeni degeri yazar.
+revoke create on entity "Belge"."BilgiDegisiklikTalebi" from "Belge"."Calisan";
+grant read *, write (Alan, YeniDeger) on entity "Belge"."BilgiDegisiklikTalebi" to "Belge"."Calisan"
+  where [Belge.BilgiDegisiklikTalebi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+-- EskiDeger otomatik dolar, Durum/tarihler microflow'la degisir; IK yalnizca ret gerekcesini yazar.
+revoke write (EskiDeger) on entity "Belge"."BilgiDegisiklikTalebi" from "Belge"."Calisan";
+revoke create, delete, write (Alan, EskiDeger, YeniDeger, Durum, TalepTarihi, KararTarihi,
+  BilgiDegisiklikTalebi_Calisan) on entity "Belge"."BilgiDegisiklikTalebi" from "Belge"."IKUzmani";
+grant read *, write (RetGerekcesi) on entity "Belge"."BilgiDegisiklikTalebi" to "Belge"."IKUzmani";
+
+-- ===================== Icerik erisim kurallari =====================
+-- Calisan: yayin tarihi gelmis, bitis tarihi gecmemis duyurular; hedef birim yoksa
+-- herkese, varsa yalnizca o birimlere.
+-- hedefleme birim + pozisyon + lokasyon + yaka tipi; XPath iki niteligi karsilastiramadigi icin hedef kitle
+-- kaydederken hesaplanip Duyuru_Hedef'e yazilir (SUB_Duyuru_HedefleriYenile). Hedefsiz duyuru herkese acik.
+-- (Kural degistigi icin eski kural migrasyon/2026-11-04_duyuru_hedef_kurali.mdl ile bir kez kaldirildi.)
+grant read * on entity "Icerik"."Duyuru" to "Icerik"."Calisan"
+  where [YayinTarihi <= '[%CurrentDateTime%]']
+        [BitisTarihi = empty or BitisTarihi > '[%CurrentDateTime%]']
+        [Hedefli = false() or Icerik.Duyuru_Hedef/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+-- Calisan hedef kitle listesini ve surum metnini gormez.
+revoke read (Duyuru_Hedef, SurumIcerigi) on entity "Icerik"."Duyuru" from "Icerik"."Calisan";
+-- duyuruyu ACT_Duyuru_Yeni olusturur, ACT_Duyuru_Sil siler; IK duzenleme sayfasinda alanlari yazar.
+revoke create, delete on entity "Icerik"."Duyuru" from "Icerik"."IKUzmani";
+grant read *, write * on entity "Icerik"."Duyuru" to "Icerik"."IKUzmani";
+-- surum ve hesaplanan hedef kitle yalnizca SUB_Duyuru_Kaydet ile yazilir.
+revoke write (Hedefli, Surum, SurumTarihi, SurumIcerigi, Duyuru_Hedef) on entity "Icerik"."Duyuru" from "Icerik"."IKUzmani";
+
+-- okuma kaydini yalnizca ACT_Duyuru_Okudum olusturur; duyuru silinince cascade silinir.
+revoke create on entity "Icerik"."OkumaKaydi" from "Icerik"."Calisan";
+grant read * on entity "Icerik"."OkumaKaydi" to "Icerik"."Calisan"
+  where [Icerik.OkumaKaydi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+revoke delete on entity "Icerik"."OkumaKaydi" from "Icerik"."IKUzmani";
+grant read * on entity "Icerik"."OkumaKaydi" to "Icerik"."IKUzmani";
+
+-- ===================== Ortak erisim kurallari =====================
+grant read * on entity "Ortak"."DenetimKaydi" to "Ortak"."IKUzmani", "Ortak"."SistemYoneticisi";
+
+-- ===================== Proje guvenlik seviyesi =====================
+alter app security ( SecurityLevel: PRODUCTION, EnableDemoUsers: FALSE );
+
+-- ===================== Sablondan kalan roller (5 Kasim 2026 temizlik) =====================
+-- Administrator ve User user role'leri hicbir kullaniciya atanmamis (yonetici MxAdmin -> Admin); yalnizca kapali
+-- demo kullanicilari onlara bagliydi. Once demo kullanicilari, sonra roller kaldirilir (tekrar calistirilabilir).
+drop demo user if exists 'demo_administrator';
+drop demo user if exists 'demo_user';
+drop user role if exists "Administrator";
+drop user role if exists "User";

@@ -1,0 +1,115 @@
+mdl 1;
+-- Ortak denetim kaydi (KVKK izi).
+-- SUB_Denetim_Kaydet bordro/ozluk belgesi indirme, belge talebi hazirlama/ret, bilgi degisikligi onay/ret,
+-- bordro toplu yukleme ve izin onay/retlerinden cagrilir. Kayitlar yalnizca microflow'la olusur;
+-- IK ve sistem yoneticisi yalnizca okur (03_guvenlik.mdl).
+
+/** Bir Mendix nesnesinin kimligini (id) metin olarak dondurur; denetim kaydinin NesneId alani icin. */
+create or modify java action "Ortak"."JA_NesneId"<pEntity>(
+  /** Kimligi istenen nesne */
+  Nesne: pEntity not null
+) returns String as $NesneId
+as $$
+return String.valueOf(Nesne.getId().toLong());
+$$;
+
+/**
+ * Denetim kaydi olusturur. KullaniciAdi oturumdaki kullanicinin adidir (sistem baglaminda 'Sistem').
+ * @param $Islem Yapilan islem (or. 'Bordro indirildi')
+ * @param $Nesne Islem yapilan nesne (or. 'Bordro KE0014 2026/10')
+ * @param $NesneId Nesnenin kimligi (Mendix id)
+ * @returns Olusturulan ve kaydedilen denetim kaydi
+ */
+create or modify microflow "Ortak"."SUB_Denetim_Kaydet" (
+  $Islem: String,
+  $Nesne: String,
+  $NesneId: String
+)
+returns Ortak.DenetimKaydi as $Kayit
+folder 'Denetim'
+begin
+  declare $KullaniciAdi String = 'Sistem';
+  if $currentUser != empty then
+    set $KullaniciAdi = $currentUser/Name;
+  end if;
+  $Kayit = create Ortak.DenetimKaydi (
+    Islem = $Islem,
+    Nesne = $Nesne,
+    NesneId = $NesneId,
+    Tarih = [%CurrentDateTime%],
+    KullaniciAdi = $KullaniciAdi
+  ) commit;
+  return $Kayit;
+end;
+
+-- ===================== Oturum yardimcilari (Bordro / Belge ortak kullanir) =====================
+
+/**
+ * Oturumdaki kullanicinin bagli oldugu Calisan kaydi (Calisan_Account).
+ * @returns Calisan; kullanici bir calisana bagli degilse empty
+ */
+create or modify microflow "Ortak"."SUB_OturumCalisani" ()
+returns IK_Temel.Calisan as $Calisan
+folder 'Oturum'
+begin
+  retrieve $Calisan from IK_Temel.Calisan
+    where [IK_Temel.Calisan_Account = '[%CurrentUser%]']
+    first;
+  return $Calisan;
+end;
+
+/**
+ * Oturumdaki kullanici IK user role'une sahip mi.
+ * @returns true ise kullanicinin IK rolu var
+ */
+create or modify microflow "Ortak"."SUB_IKMi" ()
+returns Boolean
+folder 'Oturum'
+begin
+  retrieve $IKRolu from System.UserRole
+    where [Name = 'IK' and System.UserRoles = '[%CurrentUser%]']
+    first;
+  return $IKRolu != empty;
+end;
+
+/** Denetim kayitlari (IK, salt okunur): tarih, kullanici ve islem filtreli. */
+create or modify page "Ortak"."DenetimKaydi_Overview" folder 'Denetim' (
+  Title: 'Denetim kayıtları',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'denetim-kayitlari'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnDenetimBaslik (Class: 'pageheader') {
+          dynamictext txtDenetimBaslik (Content: 'Denetim kayıtları', RenderMode: H2, Class: 'pageheader-title')
+          dynamictext txtDenetimAlt (
+            Content: 'Bordro ve özlük belgesi indirmeleri, belge ve bilgi değişikliği talebi kararları, bordro yüklemeleri ve izin kararları.',
+            Class: 'text-muted'
+          )
+        }
+        datagrid dgDenetim (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from Ortak.DenetimKaydi sort by Tarih desc
+        ) {
+          column (Attribute: Tarih, Caption: 'Tarih', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = Tarih format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy HH:mm:ss'))) {
+            datefilter dfDenetimTarih
+          }
+          column (Attribute: KullaniciAdi, Caption: 'Kullanıcı') {
+            textfilter tfDenetimKullanici
+          }
+          column (Attribute: Islem, Caption: 'İşlem') {
+            textfilter tfDenetimIslem
+          }
+          column (Attribute: Nesne, Caption: 'Nesne') {
+            textfilter tfDenetimNesne
+          }
+          column (Attribute: NesneId, Caption: 'Nesne no')
+        }
+      }
+    }
+  }
+};
+
+grant view on page Ortak.DenetimKaydi_Overview to Ortak.IKUzmani, Ortak.SistemYoneticisi;

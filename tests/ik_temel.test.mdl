@@ -1,0 +1,170 @@
+/**
+ * IK_Temel microflow testleri (Faz 1 Parca 3): gorev tanimi versiyonlari, calisan kaydi ve hareketler.
+ * Her test kendi verisini olusturur; varsayilan @cleanup rollback ile geri alinir.
+ */
+
+/**
+ * @test Yeni versiyon: metinler kopyalanir, versiyon pozisyonun en yuksek versiyonu + 1 olur (eski versiyondan baslansa da)
+ * @expect $Versiyon = 4 and $Amac = 'Hat uretimi' and $AyniPozisyon
+ */
+$Pozisyon = create IK_Temel.Pozisyon (Ad = 'Test pozisyonu', Kod = 'TSTP1');
+commit $Pozisyon;
+$V1 = create IK_Temel.GorevTanimi (Amac = 'Hat uretimi', Sorumluluklar = 'S', Yetkinlikler = 'Y', Versiyon = 1, IK_Temel.GorevTanimi_Pozisyon = $Pozisyon);
+commit $V1;
+$V3 = create IK_Temel.GorevTanimi (Amac = 'Hat uretimi v3', Versiyon = 3, IK_Temel.GorevTanimi_Pozisyon = $Pozisyon);
+commit $V3;
+$Yeni = call microflow IK_Temel.SUB_GorevTanimi_YeniVersiyon(Kaynak = $V1);
+declare $Versiyon Integer = $Yeni/Versiyon;
+declare $Amac String = $Yeni/Amac;
+retrieve $YeniPozisyon from $Yeni/IK_Temel.GorevTanimi_Pozisyon;
+declare $AyniPozisyon Boolean = $YeniPozisyon = $Pozisyon;
+/
+
+/**
+ * @test Guncel gorev tanimi: gecerlilik tarihi gelecekte olan versiyon atlanir, gecerli en yuksek versiyon doner
+ * @expect $Guncel = 2
+ */
+$Pozisyon = create IK_Temel.Pozisyon (Ad = 'Test pozisyonu 2', Kod = 'TSTP2');
+commit $Pozisyon;
+$V1 = create IK_Temel.GorevTanimi (Amac = 'v1', Versiyon = 1, GecerlilikTarihi = dateTimeUTC(2020, 1, 1), IK_Temel.GorevTanimi_Pozisyon = $Pozisyon);
+commit $V1;
+$V2 = create IK_Temel.GorevTanimi (Amac = 'v2', Versiyon = 2, IK_Temel.GorevTanimi_Pozisyon = $Pozisyon);
+commit $V2;
+$V3 = create IK_Temel.GorevTanimi (Amac = 'v3', Versiyon = 3, GecerlilikTarihi = dateTimeUTC(2099, 1, 1), IK_Temel.GorevTanimi_Pozisyon = $Pozisyon);
+commit $V3;
+$Tanim = call microflow IK_Temel.SUB_GorevTanimi_Guncel(Pozisyon = $Pozisyon);
+declare $Guncel Integer = $Tanim/Versiyon;
+/
+
+/**
+ * @test Cikis hareketi calisani pasif yapar; baska hareket aktifligi degistirmez
+ * @expect $TerfiSonrasi and not($CikisSonrasi)
+ */
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTIKT1', Ad = 'Test', Soyad = 'Cikis', Aktif = true);
+commit $Calisan;
+$Terfi = create IK_Temel.CalisanHareketi (HareketTuru = IK_Temel.HareketTuru.Terfi, Tarih = dateTimeUTC(2031, 1, 6), IK_Temel.CalisanHareketi_Calisan = $Calisan);
+call microflow IK_Temel.SUB_Hareket_Kaydet(Hareket = $Terfi);
+retrieve $Sonra1 from IK_Temel.Calisan where [SicilNo = 'TSTIKT1'] first;
+declare $TerfiSonrasi Boolean = $Sonra1/Aktif;
+$Cikis = create IK_Temel.CalisanHareketi (HareketTuru = IK_Temel.HareketTuru.Cikis, Tarih = dateTimeUTC(2031, 2, 6), IK_Temel.CalisanHareketi_Calisan = $Calisan);
+call microflow IK_Temel.SUB_Hareket_Kaydet(Hareket = $Cikis);
+retrieve $Sonra2 from IK_Temel.Calisan where [SicilNo = 'TSTIKT1'] first;
+declare $CikisSonrasi Boolean = $Sonra2/Aktif;
+/
+
+/**
+ * @test Yeni calisan kaydinda ise giris hareketi bir kez yazilir (ikinci kayitta tekrar yazilmaz)
+ * @expect $HareketSayisi = 1 and $Tur = IK_Temel.HareketTuru.IseGiris
+ */
+$Calisan = create IK_Temel.Calisan (SicilNo = ' TSTIKT2 ', Ad = 'Test', Soyad = 'Yeni', Aktif = true, IseGirisTarihi = dateTimeUTC(2031, 3, 3));
+call microflow IK_Temel.SUB_Calisan_Kaydet(Calisan = $Calisan);
+call microflow IK_Temel.SUB_Calisan_Kaydet(Calisan = $Calisan);
+retrieve $Hareketler from IK_Temel.CalisanHareketi where [IK_Temel.CalisanHareketi_Calisan = $Calisan];
+$HareketSayisi = count $Hareketler;
+$Ilk = head($Hareketler);
+declare $Tur enum IK_Temel.HareketTuru = $Ilk/HareketTuru;
+/
+
+/**
+ * @test Sicil numarasi baska calisanda varsa kayit dogrulamasi gecmez
+ * @expect not($Gecerli)
+ */
+$Mevcut = create IK_Temel.Calisan (SicilNo = 'TSTIKT3', Ad = 'Var', Soyad = 'Olan', Aktif = true, IseGirisTarihi = dateTimeUTC(2030, 1, 1));
+commit $Mevcut;
+$Yeni = create IK_Temel.Calisan (SicilNo = 'TSTIKT3', Ad = 'Ayni', Soyad = 'Sicil', Aktif = true, IseGirisTarihi = dateTimeUTC(2030, 1, 1));
+$Gecerli = call microflow IK_Temel.VAL_Calisan_Kaydet(Calisan = $Yeni);
+/
+
+-- ===================== Hesap eslestirme =====================
+
+/**
+ * @test Bir hesap baska calisana bagliysa eslestirme dogrulamasi gecmez; bos hesap ve kendi hesabi gecerli
+ * @expect not($Cakisan) and $Bos and $Kendi
+ */
+$Hesap = create Administration.Account (Name = 'tsthesap1', Password = 'Karacam-Test-2026');
+commit $Hesap;
+$Birinci = create IK_Temel.Calisan (SicilNo = 'TSTHE1', Ad = 'Bir', Soyad = 'Inci', Aktif = true, IK_Temel.Calisan_Account = $Hesap);
+commit $Birinci;
+$Ikinci = create IK_Temel.Calisan (SicilNo = 'TSTHE2', Ad = 'Iki', Soyad = 'Nci', Aktif = true, IK_Temel.Calisan_Account = $Hesap);
+$Cakisan = call microflow IK_Temel.VAL_Calisan_Hesap(Calisan = $Ikinci);
+$Ucuncu = create IK_Temel.Calisan (SicilNo = 'TSTHE3', Ad = 'Uc', Soyad = 'Uncu', Aktif = true);
+$Bos = call microflow IK_Temel.VAL_Calisan_Hesap(Calisan = $Ucuncu);
+$Kendi = call microflow IK_Temel.VAL_Calisan_Hesap(Calisan = $Birinci);
+/
+
+/**
+ * @test Hesap baglanip kaldirilinca iki denetim kaydi yazilir (baglandi, kaldirildi)
+ * @expect $Baglandi = 1 and $Kaldirildi = 1 and $HesapSonra = empty
+ */
+$Hesap = create Administration.Account (Name = 'tsthesap2', Password = 'Karacam-Test-2026');
+commit $Hesap;
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTHE4', Ad = 'Dort', Soyad = 'Duncu', Aktif = true, IK_Temel.Calisan_Account = $Hesap);
+call microflow IK_Temel.SUB_Calisan_HesapKaydet(Calisan = $Calisan);
+change $Calisan (IK_Temel.Calisan_Account = empty);
+call microflow IK_Temel.SUB_Calisan_HesapKaydet(Calisan = $Calisan);
+retrieve $Baglama from Ortak.DenetimKaydi where [Islem = 'Kullanıcı hesabı bağlandı' and Nesne = 'Çalışan TSTHE4 - hesap tsthesap2'];
+$Baglandi = count $Baglama;
+retrieve $Kaldirma from Ortak.DenetimKaydi where [Islem = 'Kullanıcı hesabı bağlantısı kaldırıldı' and Nesne = 'Çalışan TSTHE4'];
+$Kaldirildi = count $Kaldirma;
+retrieve $Sonra from IK_Temel.Calisan where [SicilNo = 'TSTHE4'] first;
+retrieve $HesapSonra from $Sonra/IK_Temel.Calisan_Account;
+/
+
+-- ===================== Birim ve pozisyon tanimlari =====================
+
+/**
+ * @test Birim dogrulamasi: kendi alt biriminin altina tasinamaz, kendisi ust birim olamaz, kod benzersiz; dogru birim gecerli
+ * @expect not($AltinaTasima) and not($Kendisi) and not($AyniKod) and $Dogru
+ */
+$Ana = create IK_Temel.Birim (Ad = 'Test ana', Kod = 'TSTB1');
+commit $Ana;
+$Orta = create IK_Temel.Birim (Ad = 'Test orta', Kod = 'TSTB2', IK_Temel.Birim_UstBirim = $Ana);
+commit $Orta;
+$Alt = create IK_Temel.Birim (Ad = 'Test alt', Kod = 'TSTB3', IK_Temel.Birim_UstBirim = $Orta);
+commit $Alt;
+change $Ana (IK_Temel.Birim_UstBirim = $Alt);
+$AltinaTasima = call microflow IK_Temel.VAL_Birim_Kaydet(Birim = $Ana);
+change $Ana (IK_Temel.Birim_UstBirim = $Ana);
+$Kendisi = call microflow IK_Temel.VAL_Birim_Kaydet(Birim = $Ana);
+$Kopya = create IK_Temel.Birim (Ad = 'Test kopya', Kod = ' TSTB2 ');
+$AyniKod = call microflow IK_Temel.VAL_Birim_Kaydet(Birim = $Kopya);
+$Yeni = create IK_Temel.Birim (Ad = 'Test yeni', Kod = 'TSTB4', IK_Temel.Birim_UstBirim = $Alt);
+$Dogru = call microflow IK_Temel.VAL_Birim_Kaydet(Birim = $Yeni);
+/
+
+/**
+ * @test Kullanimdaki birim silinmez (alt birim, calisan); bos birim silinir
+ * @expect $AltNeden != '' and $CalisanNeden != '' and $BosNeden = '' and $Kalan = 0
+ */
+$Ust = create IK_Temel.Birim (Ad = 'Test ust', Kod = 'TSTB5');
+commit $Ust;
+$Cocuk = create IK_Temel.Birim (Ad = 'Test cocuk', Kod = 'TSTB6', IK_Temel.Birim_UstBirim = $Ust);
+commit $Cocuk;
+$AltNeden = call microflow IK_Temel.SUB_Birim_Sil(Birim = $Ust);
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTBC1', Ad = 'Test', Soyad = 'Birim', Aktif = true, IK_Temel.Calisan_Birim = $Cocuk);
+commit $Calisan;
+$CalisanNeden = call microflow IK_Temel.SUB_Birim_Sil(Birim = $Cocuk);
+$Bos = create IK_Temel.Birim (Ad = 'Test bos', Kod = 'TSTB7');
+commit $Bos;
+$BosNeden = call microflow IK_Temel.SUB_Birim_Sil(Birim = $Bos);
+retrieve $Kalanlar from IK_Temel.Birim where [Kod = 'TSTB7'];
+$Kalan = count $Kalanlar;
+/
+
+/**
+ * @test Gorev tanimi olan pozisyon silinmez; bos pozisyon silinir; pozisyon kodu benzersiz
+ * @expect $TanimNeden != '' and $BosNeden = '' and $Kalan = 0 and not($AyniKod)
+ */
+$Pozisyon = create IK_Temel.Pozisyon (Ad = 'Test poz', Kod = 'TSTPZ1');
+commit $Pozisyon;
+$Tanim = create IK_Temel.GorevTanimi (Amac = 'A', Versiyon = 1, IK_Temel.GorevTanimi_Pozisyon = $Pozisyon);
+commit $Tanim;
+$TanimNeden = call microflow IK_Temel.SUB_Pozisyon_Sil(Pozisyon = $Pozisyon);
+$Bos = create IK_Temel.Pozisyon (Ad = 'Test bos poz', Kod = 'TSTPZ2');
+commit $Bos;
+$BosNeden = call microflow IK_Temel.SUB_Pozisyon_Sil(Pozisyon = $Bos);
+retrieve $Kalanlar from IK_Temel.Pozisyon where [Kod = 'TSTPZ2'];
+$Kalan = count $Kalanlar;
+$Kopya = create IK_Temel.Pozisyon (Ad = 'Test kopya poz', Kod = 'TSTPZ1');
+$AyniKod = call microflow IK_Temel.VAL_Pozisyon_Kaydet(Pozisyon = $Kopya);
+/

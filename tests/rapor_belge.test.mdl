@@ -1,0 +1,34 @@
+/**
+ * Belge talebi sureleri raporu (Faz 2 Parca 4, rapor d): talep sayisi ve hazirlanma suresi (saat).
+ * Test yili 2031 (baska veriyle karismasin diye); her test kendi calisanini olusturur, rollback ile geri alinir.
+ */
+
+/**
+ * @test Hazirlanan iki talep: ortalama ve en uzun sure saat olarak; hazirlanmamis talep sayiya girer, sureye girmez
+ * @expect $Hazir != empty and $Hazir/TalepSayisi = 2 and $Hazir/OrtalamaSaat = 36 and $Hazir/EnUzunSaat = 48 and $Bekleyen != empty and $Bekleyen/TalepSayisi = 1 and $Bekleyen/EnUzunSaat = empty
+ */
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTRBL1', Ad = 'Belge', Soyad = 'Rapor', Aktif = true);
+commit $Calisan;
+$T1 = create Belge.BelgeTalebi (BelgeTuru = Belge.BelgeTuru.CalismaBelgesi, Durum = Belge.BelgeTalepDurumu.Hazirlandi, TalepTarihi = dateTimeUTC(2031, 3, 3, 9, 0, 0), HazirlanmaTarihi = dateTimeUTC(2031, 3, 4, 9, 0, 0), Belge.BelgeTalebi_Calisan = $Calisan);
+commit $T1;
+$T2 = create Belge.BelgeTalebi (BelgeTuru = Belge.BelgeTuru.CalismaBelgesi, Durum = Belge.BelgeTalepDurumu.Hazirlandi, TalepTarihi = dateTimeUTC(2031, 3, 10, 9, 0, 0), HazirlanmaTarihi = dateTimeUTC(2031, 3, 12, 9, 0, 0), Belge.BelgeTalebi_Calisan = $Calisan);
+commit $T2;
+$T3 = create Belge.BelgeTalebi (BelgeTuru = Belge.BelgeTuru.CalismaBelgesi, Durum = Belge.BelgeTalepDurumu.Bekliyor, TalepTarihi = dateTimeUTC(2031, 3, 20, 9, 0, 0), Belge.BelgeTalebi_Calisan = $Calisan);
+commit $T3;
+retrieve $Hazir from Belge.RaporBelgeSureleri where Yil = 2031 and BelgeTuru = Belge.BelgeTuru.CalismaBelgesi and Durum = Belge.BelgeTalepDurumu.Hazirlandi first;
+retrieve $Bekleyen from Belge.RaporBelgeSureleri where Yil = 2031 and BelgeTuru = Belge.BelgeTuru.CalismaBelgesi and Durum = Belge.BelgeTalepDurumu.Bekliyor first;
+/
+
+/**
+ * @test Belge turleri ayri satir olur
+ * @expect $Adet = 2
+ */
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTRBL2', Ad = 'Belge', Soyad = 'Rapor2', Aktif = true);
+commit $Calisan;
+$T1 = create Belge.BelgeTalebi (BelgeTuru = Belge.BelgeTuru.MaasYazisi, Durum = Belge.BelgeTalepDurumu.Bekliyor, TalepTarihi = dateTimeUTC(2032, 5, 3, 9, 0, 0), Belge.BelgeTalebi_Calisan = $Calisan);
+commit $T1;
+$T2 = create Belge.BelgeTalebi (BelgeTuru = Belge.BelgeTuru.SGKDokumu, Durum = Belge.BelgeTalepDurumu.Bekliyor, TalepTarihi = dateTimeUTC(2032, 5, 4, 9, 0, 0), Belge.BelgeTalebi_Calisan = $Calisan);
+commit $T2;
+retrieve $Satirlar from Belge.RaporBelgeSureleri where Yil = 2032;
+$Adet = count $Satirlar;
+/

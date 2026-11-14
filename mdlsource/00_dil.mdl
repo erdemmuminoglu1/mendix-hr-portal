@@ -1,0 +1,15 @@
+mdl 1;
+-- Uygulama dili: Turkce (tr_TR) varsayilan ve tek etkin dil. Tarih/sayi bicimleri (dd.MM.yyyy, 0,5), istemci sistem
+-- metinleri ve sag ustteki dil adi buna gore gelir; yeni yazilan her baslik/mesaj tr_TR altinda saklanir.
+-- Ilk kurulumda once migrasyon/2026-11-04_tr_TR_ceviri.mdl (varsayilan hala en_US iken) calistirildi.
+-- en_US migrasyon dosyasinda bir kez kaldirildi (DROP tekrar calistirilamaz): Ingilizce ceviriler modelde durur ama
+-- derlenmez (Marketplace modullerinin Ingilizce metinleri dahil).
+alter settings LANGUAGE add or modify 'tr_TR' (
+  CheckCompleteness: false,
+  CustomDateFormat: '',
+  CustomTimeFormat: '',
+  CustomDateTimeFormat: ''
+);
+alter settings LANGUAGE (
+  DefaultLanguageCode: 'tr_TR'
+);

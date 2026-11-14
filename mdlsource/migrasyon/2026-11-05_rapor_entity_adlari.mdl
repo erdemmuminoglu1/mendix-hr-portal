@@ -1,0 +1,9 @@
+mdl 1;
+-- Tek seferlik: rapor view entity'leri PascalCase adlarla yeniden olusturuldu (21/22/23 numarali script'ler once
+-- calistirilir, sayfalar yeni adlari kullanir); eski alt cizgili adlar kaldirilir. Veri icermeyen view entity'ler.
+drop entity Izin.Rapor_BirimIzin;
+drop entity Izin.Rapor_TurDagilim;
+drop entity Icerik.Rapor_DuyuruOkuma;
+drop entity Icerik.Rapor_DuyuruOkumaHam;
+drop entity Belge.Rapor_BelgeSureleri;
+drop entity Belge.Rapor_BelgeTalepHam;

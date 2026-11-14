@@ -1,0 +1,5 @@
+mdl 1;
+-- Tek seferlik: "Bordro yukle" menu ogesi artik Bordro_TopluYukle sayfasini dogrudan acar
+-- (09_bordro.mdl, 07_navigasyon.mdl, 15_anasayfa.mdl). Eski menu microflow'u hicbir yerden cagrilmiyor; kaldirilir.
+-- 07, 09 ve 15 calistirildiktan sonra calistirilmalidir.
+drop microflow Bordro.ACT_Bordro_YuklemeBaslat;

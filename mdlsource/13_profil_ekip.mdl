@@ -1,0 +1,338 @@
+mdl 1;
+-- Profilim (yonetici, gorev tanimi, hareketler), yonetici icin Ekibim ve Calisan_Detay.
+-- Profilim once 11_bilgi_degisiklik.mdl'deydi; buraya tasindi ve genisletildi.
+-- Yonetici ekibinin kisisel bilgilerini (adres, IBAN, acil durum kisisi/telefonu) GOREMEZ: 03_guvenlik.mdl'de
+-- IK_Temel.Yonetici'nin okuma hakkindan bu alanlar cikarildi; detay sayfasi da gostermez.
+
+-- ===================== Ekran yardimci entity'si (kalici degil) =====================
+
+/** Calisanin yoneticisinin ad, e-posta ve telefonu (calisan, yoneticisinin kaydini okuyamadigi icin). */
+create or modify non-persistent entity "IK_Temel"."YoneticiBilgisi" (
+  "AdSoyad": String(200),
+  "Eposta": String(200),
+  "Telefon": String(30)
+);
+
+grant read * on entity "IK_Temel"."YoneticiBilgisi" to "IK_Temel"."Calisan", "IK_Temel"."Yonetici", "IK_Temel"."IKUzmani";
+
+-- ===================== Hesaplama (SUB_) =====================
+
+/**
+ * Pozisyonun bugun gecerli gorev tanimi: gecerlilik tarihi bos ya da bugun/oncesi olanlardan en yuksek versiyon.
+ * @param $Pozisyon Pozisyon
+ * @returns Gorev tanimi; yoksa empty
+ */
+create or modify microflow "IK_Temel"."SUB_GorevTanimi_Guncel" (
+  $Pozisyon: IK_Temel.Pozisyon
+)
+returns IK_Temel.GorevTanimi as $Tanim
+folder 'Hesaplama'
+begin
+  if $Pozisyon = empty then
+    return empty;
+  end if;
+  declare $Bugun DateTime = parseDateTimeUTC(formatDateTime([%CurrentDateTime%], 'yyyy-MM-dd'), 'yyyy-MM-dd');
+  retrieve $Tanim from IK_Temel.GorevTanimi
+    where [IK_Temel.GorevTanimi_Pozisyon = $Pozisyon and (GecerlilikTarihi = empty or GecerlilikTarihi <= $Bugun)]
+    sort by Versiyon desc
+    first;
+  return $Tanim;
+end;
+
+-- ===================== Sayfa microflow'lari (DS_) =====================
+
+/**
+ * Profilim sayfasinin veri kaynagi: oturumdaki kullanicinin calisan kaydi.
+ * @returns Calisan; bagli degilse empty
+ */
+create or modify microflow "IK_Temel"."DS_Profilim" ()
+returns IK_Temel.Calisan as $Calisan
+folder 'Sayfa'
+begin
+  $Calisan = call microflow Ortak.SUB_OturumCalisani();
+  return $Calisan;
+end;
+
+/**
+ * Calisanin yoneticisinin iletisim bilgisi (kalici degil). Yonetici yoksa AdSoyad 'Tanımlı değil'.
+ * @param $Calisan Calisan
+ * @returns Yonetici bilgisi
+ */
+create or modify microflow "IK_Temel"."DS_Calisan_Yonetici" (
+  $Calisan: IK_Temel.Calisan
+)
+returns IK_Temel.YoneticiBilgisi as $Bilgi
+folder 'Sayfa'
+begin
+  retrieve $Yonetici from $Calisan/IK_Temel.Calisan_Yonetici;
+  if $Yonetici = empty then
+    $Yok = create IK_Temel.YoneticiBilgisi (AdSoyad = 'Tanımlı değil');
+    return $Yok;
+  end if;
+  $Bilgi = create IK_Temel.YoneticiBilgisi (AdSoyad = $Yonetici/Ad + ' ' + $Yonetici/Soyad, Eposta = $Yonetici/Eposta, Telefon = $Yonetici/Telefon);
+  return $Bilgi;
+end;
+
+/**
+ * Calisanin pozisyonunun bugun gecerli gorev tanimi.
+ * @param $Calisan Calisan
+ * @returns Gorev tanimi; yoksa empty
+ */
+create or modify microflow "IK_Temel"."DS_Calisan_GorevTanimi" (
+  $Calisan: IK_Temel.Calisan
+)
+returns IK_Temel.GorevTanimi as $Tanim
+folder 'Sayfa'
+begin
+  retrieve $Pozisyon from $Calisan/IK_Temel.Calisan_Pozisyon;
+  $Tanim = call microflow IK_Temel.SUB_GorevTanimi_Guncel(Pozisyon = $Pozisyon);
+  return $Tanim;
+end;
+
+-- ===================== Sayfalar =====================
+
+/** Calisanin kendi profili: kisisel ve is bilgileri, yonetici, gorev tanimi, hareketler, bilgi degisikligi talepleri. */
+create or modify page "IK_Temel"."Profilim" folder 'Sayfa' (
+  Title: 'Profilim',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'profilim'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnProfilBaslik (Class: 'pageheader') {
+          dynamictext txtProfilBaslik (Content: 'Profilim', RenderMode: H2, Class: 'pageheader-title')
+        }
+        dataview dvProfil (DataSource: microflow IK_Temel.DS_Profilim, Editable: Never, ReadOnlyStyle: Text) {
+          dynamictext txtProfilAd (Content: '{1} {2}', ContentParams: ({1} = Ad, {2} = Soyad), RenderMode: H3)
+          dynamictext txtProfilSicil (Content: 'Sicil no: {1}', ContentParams: ({1} = SicilNo), Class: 'text-muted')
+          layoutgrid lgProfil {
+            row {
+              column (DesktopWidth: 6, TabletWidth: 6, PhoneWidth: 12) {
+                container ctnProfilIs (Class: 'card', DesignProperties: ('Spacing': ('margin-top': 'M'))) {
+                  dynamictext txtProfilIsBaslik (Content: 'İş bilgileri', RenderMode: H4)
+                  dataview dvProfilBirim (DataSource: $currentObject/IK_Temel.Calisan_Birim) {
+                    textbox tbProfilBirim (Label: 'Birim', Attribute: Ad)
+                  }
+                  dataview dvProfilPozisyon (DataSource: $currentObject/IK_Temel.Calisan_Pozisyon) {
+                    textbox tbProfilPozisyon (Label: 'Pozisyon', Attribute: Ad)
+                  }
+                  dataview dvProfilYonetici (DataSource: microflow IK_Temel.DS_Calisan_Yonetici(Calisan = $currentObject), Editable: Never, ReadOnlyStyle: Text) {
+                    textbox tbProfilYonetici (Label: 'Yöneticim', Attribute: AdSoyad)
+                    textbox tbProfilYoneticiEposta (Label: 'Yönetici e-posta', Attribute: Eposta, Visible: $currentObject/Eposta != empty)
+                  }
+                  datepicker dpProfilIseGiris (Label: 'İşe giriş', Attribute: IseGirisTarihi, DateFormat: Custom, CustomDateFormat: 'dd.MM.yyyy')
+                  radiobuttons rbProfilLokasyon (Label: 'Lokasyon', Attribute: Lokasyon)
+                  radiobuttons rbProfilYaka (Label: 'Yaka', Attribute: YakaTipi)
+                }
+              }
+              column (DesktopWidth: 6, TabletWidth: 6, PhoneWidth: 12) {
+                container ctnProfilKisisel (Class: 'card', DesignProperties: ('Spacing': ('margin-top': 'M'))) {
+                  dynamictext txtProfilKisiselBaslik (Content: 'Kişisel ve iletişim bilgileri', RenderMode: H4)
+                  datepicker dpProfilDogum (Label: 'Doğum tarihi', Attribute: DogumTarihi, DateFormat: Custom, CustomDateFormat: 'dd.MM.yyyy')
+                  textbox tbProfilEposta (Label: 'E-posta', Attribute: Eposta)
+                  textbox tbProfilTelefon (Label: 'Telefon', Attribute: Telefon)
+                  textarea taProfilAdres (Label: 'Adres', Attribute: Adres)
+                  textbox tbProfilIBAN (Label: 'IBAN', Attribute: IBAN)
+                  textbox tbProfilAcilKisi (Label: 'Acil durum kişisi', Attribute: AcilDurumKisisi)
+                  textbox tbProfilAcilTelefon (Label: 'Acil durum telefonu', Attribute: AcilDurumTelefon)
+                }
+              }
+            }
+          }
+          container ctnProfilGorev (Class: 'card', DesignProperties: ('Spacing': ('margin-top': 'M'))) {
+            dynamictext txtProfilGorevBaslik (Content: 'Görev tanımım', RenderMode: H4)
+            dataview dvProfilGorev (DataSource: microflow IK_Temel.DS_Calisan_GorevTanimi(Calisan = $currentObject), Editable: Never, ReadOnlyStyle: Text) {
+              dynamictext txtProfilGorevSurum (
+                Content: 'Sürüm {1} · geçerlilik {2}',
+                ContentParams: ({1} = toString($currentObject/Versiyon), {2} = GecerlilikTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')),
+                Class: 'text-muted'
+              )
+              textarea taProfilAmac (Label: 'Amaç', Attribute: Amac)
+              textarea taProfilSorumluluk (Label: 'Sorumluluklar', Attribute: Sorumluluklar)
+              textarea taProfilYetkinlik (Label: 'Yetkinlikler', Attribute: Yetkinlikler)
+            }
+          }
+        }
+        actionbutton btnProfilDegisiklik (
+          Caption: 'Değişiklik talep et',
+          Action: call microflow Belge.ACT_BilgiDegisiklik_Yeni,
+          ButtonStyle: Primary,
+          Icon: 'Atlas_Core.Atlas_Filled.pencil',
+          DesignProperties: ('Spacing': ('margin-top': 'M', 'margin-bottom': 'M'))
+        )
+        container ctnProfilHareketler (DesignProperties: ('Spacing': ('margin-bottom': 'M'))) {
+          dynamictext txtProfilHareketBaslik (Content: 'Çalışan hareketlerim', RenderMode: H4)
+          datagrid dgProfilHareketler (
+            Pagination: loadMore,
+            LoadMoreButtonCaption: 'Daha fazla göster',
+            DataSource: database from IK_Temel.CalisanHareketi where [IK_Temel.CalisanHareketi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'] sort by Tarih desc
+          ) {
+            column (Caption: 'Tarih', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = Tarih format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+            column (Attribute: HareketTuru, Caption: 'Hareket')
+            column (Attribute: EskiDeger, Caption: 'Önceki')
+            column (Attribute: YeniDeger, Caption: 'Yeni')
+            column (Attribute: Aciklama, Caption: 'Açıklama')
+          }
+        }
+        container ctnProfilTalepler {
+          dynamictext txtProfilTaleplerBaslik (Content: 'Bilgi değişikliği taleplerim', RenderMode: H4)
+          datagrid dgProfilTalepler (
+            Pagination: loadMore,
+            LoadMoreButtonCaption: 'Daha fazla göster',
+            DataSource: database from Belge.BilgiDegisiklikTalebi where [Belge.BilgiDegisiklikTalebi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]' and TalepTarihi != empty] sort by TalepTarihi desc
+          ) {
+            column (Attribute: Alan, Caption: 'Bilgi')
+            column (Attribute: YeniDeger, Caption: 'Yeni değer')
+            column (Caption: 'Talep tarihi', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = TalepTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+            column (Attribute: Durum, Caption: 'Durum', ShowContentAs: customContent) {
+              dynamictext txtProfilTalepDurum (
+                Content: '{1}',
+                ContentParams: ({1} = Durum),
+                DynamicClasses: 'badge ' + (if $currentObject/Durum = Ortak.TalepDurumu.Onaylandi then 'label-success' else if $currentObject/Durum = Ortak.TalepDurumu.Reddedildi then 'label-danger' else 'label-warning')
+              )
+              dynamictext txtProfilTalepRet (
+                Content: '{1}',
+                ContentParams: ({1} = RetGerekcesi),
+                Class: 'text-danger',
+                Visible: $currentObject/Durum = Ortak.TalepDurumu.Reddedildi
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Calisan detayi (yonetici: ekibinden biri; IK: herkes) — salt okunur; kisisel bilgiler (adres, IBAN, acil durum) yok. */
+create or modify page "IK_Temel"."Calisan_Detay" folder 'Sayfa' (
+  Title: 'Çalışan',
+  Layout: Atlas_Core.Atlas_Default,
+  Params: ( $Calisan: IK_Temel.Calisan )
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        dataview dvDetayCalisan (DataSource: $Calisan, Editable: Never, ReadOnlyStyle: Text) {
+          container ctnDetayCalisanBaslik (Class: 'pageheader') {
+            dynamictext txtDetayCalisanBaslik (Content: '{1} {2}', ContentParams: ({1} = Ad, {2} = Soyad), RenderMode: H2, Class: 'pageheader-title')
+            dynamictext txtDetayCalisanSicil (Content: 'Sicil no: {1}', ContentParams: ({1} = SicilNo), Class: 'text-muted')
+          }
+          layoutgrid lgDetayCalisan {
+            row {
+              column (DesktopWidth: 6, TabletWidth: 6, PhoneWidth: 12) {
+                container ctnDetayIs (Class: 'card') {
+                  dynamictext txtDetayIsBaslik (Content: 'İş bilgileri', RenderMode: H4)
+                  dataview dvDetayBirim (DataSource: $currentObject/IK_Temel.Calisan_Birim) {
+                    textbox tbDetayBirim (Label: 'Birim', Attribute: Ad)
+                  }
+                  dataview dvDetayPozisyon (DataSource: $currentObject/IK_Temel.Calisan_Pozisyon) {
+                    textbox tbDetayPozisyon (Label: 'Pozisyon', Attribute: Ad)
+                  }
+                  dataview dvDetayYonetici (DataSource: microflow IK_Temel.DS_Calisan_Yonetici(Calisan = $currentObject), Editable: Never, ReadOnlyStyle: Text) {
+                    textbox tbDetayYonetici (Label: 'Yönetici', Attribute: AdSoyad)
+                  }
+                  datepicker dpDetayIseGiris (Label: 'İşe giriş', Attribute: IseGirisTarihi, DateFormat: Custom, CustomDateFormat: 'dd.MM.yyyy')
+                  radiobuttons rbDetayLokasyon (Label: 'Lokasyon', Attribute: Lokasyon)
+                  radiobuttons rbDetayYaka (Label: 'Yaka', Attribute: YakaTipi)
+                }
+              }
+              column (DesktopWidth: 6, TabletWidth: 6, PhoneWidth: 12) {
+                container ctnDetayIletisim (Class: 'card') {
+                  dynamictext txtDetayIletisimBaslik (Content: 'İş iletişimi', RenderMode: H4)
+                  textbox tbDetayEposta (Label: 'E-posta', Attribute: Eposta)
+                  textbox tbDetayTelefon (Label: 'Telefon', Attribute: Telefon)
+                  checkbox chkDetayAktif (Label: 'Aktif', Attribute: Aktif)
+                }
+              }
+            }
+          }
+          container ctnDetayGorev (Class: 'card', DesignProperties: ('Spacing': ('margin-top': 'M'))) {
+            dynamictext txtDetayGorevBaslik (Content: 'Görev tanımı', RenderMode: H4)
+            dataview dvDetayGorev (DataSource: microflow IK_Temel.DS_Calisan_GorevTanimi(Calisan = $currentObject), Editable: Never, ReadOnlyStyle: Text) {
+              dynamictext txtDetayGorevSurum (Content: 'Sürüm {1}', ContentParams: ({1} = toString($currentObject/Versiyon)), Class: 'text-muted')
+              textarea taDetayAmac (Label: 'Amaç', Attribute: Amac)
+              textarea taDetaySorumluluk (Label: 'Sorumluluklar', Attribute: Sorumluluklar)
+              textarea taDetayYetkinlik (Label: 'Yetkinlikler', Attribute: Yetkinlikler)
+            }
+          }
+        }
+        container ctnDetayHareketler (DesignProperties: ('Spacing': ('margin-top': 'M'))) {
+          dynamictext txtDetayHareketBaslik (Content: 'Çalışan hareketleri', RenderMode: H4)
+          datagrid dgDetayHareketler (
+            Pagination: loadMore,
+            LoadMoreButtonCaption: 'Daha fazla göster',
+            DataSource: database from IK_Temel.CalisanHareketi where [IK_Temel.CalisanHareketi_Calisan = $Calisan] sort by Tarih desc
+          ) {
+            column (Caption: 'Tarih', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = Tarih format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+            column (Attribute: HareketTuru, Caption: 'Hareket')
+            column (Attribute: EskiDeger, Caption: 'Önceki')
+            column (Attribute: YeniDeger, Caption: 'Yeni')
+            column (Attribute: Aciklama, Caption: 'Açıklama')
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Yoneticinin ekibi: dogrudan bagli calisanlar. */
+create or modify page "IK_Temel"."Ekibim" folder 'Sayfa' (
+  Title: 'Ekibim',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'ekibim'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnEkibimBaslik (Class: 'pageheader') {
+          dynamictext txtEkibimBaslik (Content: 'Ekibim', RenderMode: H2, Class: 'pageheader-title')
+        }
+        datagrid dgEkibim (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          Class: 'hide-phone',
+          DataSource: database from IK_Temel.Calisan where [IK_Temel.Calisan_Yonetici/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'] sort by Ad asc,
+          onClick: show page IK_Temel.Calisan_Detay(Calisan = $currentObject)
+        ) {
+          column (Attribute: SicilNo, Caption: 'Sicil')
+          column (Attribute: Ad, Caption: 'Ad') {
+            textfilter tfEkibimAd
+          }
+          column (Attribute: Soyad, Caption: 'Soyad')
+          column (Attribute: Calisan_Pozisyon/Ad, Caption: 'Pozisyon')
+          column (Attribute: Calisan_Birim/Ad, Caption: 'Birim')
+          column (Caption: 'İşe giriş', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = IseGirisTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+          column (Attribute: SicilNo, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+            linkbutton lbEkibimDetay (Caption: 'Detay', Action: show page IK_Temel.Calisan_Detay(Calisan = $currentObject))
+          }
+        }
+        listview lvEkibimMobil (
+          DataSource: database from IK_Temel.Calisan where [IK_Temel.Calisan_Yonetici/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'] sort by Ad asc,
+          Class: 'hide-tablet hide-desktop'
+        ) {
+          container ctnEkibimMobilKart (
+            Class: 'card',
+            OnClick: show page IK_Temel.Calisan_Detay(Calisan = $currentObject),
+            DesignProperties: ('Spacing': ('margin-bottom': 'S'))
+          ) {
+            dynamictext txtEkibimMobilAd (Content: '{1} {2}', ContentParams: ({1} = Ad, {2} = Soyad), RenderMode: H5)
+            dataview dvEkibimMobilPozisyon (DataSource: $currentObject/IK_Temel.Calisan_Pozisyon) {
+              dynamictext txtEkibimMobilPozisyon (Content: '{1}', ContentParams: ({1} = Ad), Class: 'text-muted')
+            }
+          }
+        }
+      }
+    }
+  }
+};
+
+-- ===================== Erisimler =====================
+grant execute on microflow IK_Temel.DS_Profilim to IK_Temel.Calisan;
+grant execute on microflow IK_Temel.DS_Calisan_Yonetici to IK_Temel.Calisan, IK_Temel.Yonetici, IK_Temel.IKUzmani;
+grant execute on microflow IK_Temel.DS_Calisan_GorevTanimi to IK_Temel.Calisan, IK_Temel.Yonetici, IK_Temel.IKUzmani;
+
+grant view on page IK_Temel.Profilim to IK_Temel.Calisan;
+grant view on page IK_Temel.Calisan_Detay to IK_Temel.Yonetici, IK_Temel.IKUzmani;
+grant view on page IK_Temel.Ekibim to IK_Temel.Yonetici;

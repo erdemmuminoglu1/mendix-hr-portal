@@ -1,0 +1,82 @@
+mdl 1;
+-- belge talebi sureleri. View entity (OQL) + IK sayfasi.
+-- Sure = talep tarihinden hazirlanma tarihine (HazirlanmaTarihi bos olan talepler sureye katilmaz). Gorunurluk: yalnizca IK.
+
+/** Rapor d ham gorunum: talep basina yil, tur, durum ve hazirlanma suresi (saat; hazirlanmamissa bos). */
+create or modify view entity Belge."RaporBelgeTalepHam" (
+  "Yil": Integer,
+  "BelgeTuru": Enumeration(Belge.BelgeTuru),
+  "Durum": Enumeration(Belge.BelgeTalepDurumu),
+  "SicilNo": String(20),
+  "Saat": Integer
+) as (
+  select datepart(YEAR, t.TalepTarihi) as Yil, t.BelgeTuru as BelgeTuru, t.Durum as Durum, c.SicilNo as SicilNo,
+    datediff(HOUR, t.TalepTarihi, t.HazirlanmaTarihi) as Saat
+  from Belge.BelgeTalebi as t
+  join t/Belge.BelgeTalebi_Calisan/IK_Temel.Calisan as c
+);
+
+/** Rapor d: yil, belge turu ve duruma gore talep sayisi ile hazirlanma suresi (saat). */
+create or modify view entity Belge."RaporBelgeSureleri" (
+  "Yil": Integer,
+  "BelgeTuru": Enumeration(Belge.BelgeTuru),
+  "Durum": Enumeration(Belge.BelgeTalepDurumu),
+  "TalepSayisi": Integer,
+  "OrtalamaSaat": Decimal,
+  "EnUzunSaat": Integer
+) as (
+  select r.Yil as Yil, r.BelgeTuru as BelgeTuru, r.Durum as Durum, count(r.SicilNo) as TalepSayisi,
+    avg(r.Saat) as OrtalamaSaat, max(r.Saat) as EnUzunSaat
+  from Belge.RaporBelgeTalepHam as r
+  group by r.Yil, r.BelgeTuru, r.Durum
+);
+
+grant read * on entity Belge.RaporBelgeSureleri to Belge.IKUzmani;
+grant read * on entity Belge.RaporBelgeTalepHam to Belge.IKUzmani;
+
+/** Rapor tablosunu Excel'e aktarir (Data Widgets: Export_To_Excel; tablonun gorunen filtre/siralamasiyla). */
+create or modify nanoflow Belge."NF_Rapor_BelgeSureleri_Excel" ()
+folder 'Rapor'
+begin
+  call javascript action DataWidgets.Export_To_Excel (datagridName = 'dgRaporBelge', fileName = 'belge_talebi_sureleri', sheetName = 'Rapor', includeColumnHeaders = true, chunkSize = 200);
+end;
+grant execute on nanoflow Belge.NF_Rapor_BelgeSureleri_Excel to Belge.IKUzmani;
+
+/** Rapor d sayfasi: belge talebi sureleri. */
+create or modify page "Belge"."Rapor_BelgeSureleriSayfasi" folder 'Sayfa/Rapor' (
+  Title: 'Rapor: belge talebi süreleri',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'rapor-belge-sureleri'
+) {
+  layoutgrid lgRaporBelge {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnRaporBelgeBaslik (Class: 'pageheader') {
+          dynamictext txtRaporBelgeBaslik (Content: 'Belge talebi süreleri', RenderMode: H2, Class: 'pageheader-title')
+        }
+        dynamictext txtRaporBelgeAciklama (Content: 'Süre, talep tarihinden belgenin hazırlandığı ana kadardır; henüz hazırlanmamış veya reddedilmiş talepler süreye katılmaz.', RenderMode: Paragraph)
+        actionbutton btnExcelBelge (Caption: 'Excel''e aktar', Action: call nanoflow Belge.NF_Rapor_BelgeSureleri_Excel)
+        datagrid dgRaporBelge (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from Belge.RaporBelgeSureleri sort by Yil desc
+        ) {
+          column (Attribute: Yil, Caption: 'Yıl') {
+            numberfilter nfRaporBelgeYil
+          }
+          column (Attribute: BelgeTuru, Caption: 'Belge türü') {
+            dropdownfilter ddfRaporBelgeTuru (emptySelectionCaption: 'Seç')
+          }
+          column (Attribute: Durum, Caption: 'Durum') {
+            dropdownfilter ddfRaporBelgeDurum (emptySelectionCaption: 'Seç')
+          }
+          column (Attribute: TalepSayisi, Caption: 'Talep sayısı')
+          column (Attribute: OrtalamaSaat, Caption: 'Ortalama süre (saat)')
+          column (Attribute: EnUzunSaat, Caption: 'En uzun süre (saat)')
+        }
+      }
+    }
+  }
+};
+
+grant view on page Belge.Rapor_BelgeSureleriSayfasi to Belge.IKUzmani;

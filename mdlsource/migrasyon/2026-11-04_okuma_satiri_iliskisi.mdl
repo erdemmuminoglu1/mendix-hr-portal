@@ -1,0 +1,5 @@
+mdl 1;
+-- Tek seferlik. 12_icerik.mdl'den SONRA calistirilir.
+-- Okuma durumu satirlari artik ozetin OkumaOzeti_Tum / OkumaOzeti_Gorunen listelerinde (filtre icin); eski
+-- OkumaSatiri_OkumaOzeti iliskisi hicbir yerde kullanilmiyor.
+drop association Icerik.OkumaSatiri_OkumaOzeti;

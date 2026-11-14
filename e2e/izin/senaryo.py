@@ -1,0 +1,223 @@
+"""IKPortal izin senaryosu: gercek kullanicilarla, Edge uzerinden UI'dan.
+A) calisan1 3 gunluk yillik izin -> yonetici1 onayi -> bakiyede kullanilan 3
+B) calisan1 ucretsiz izin -> yonetici1 onayi (IK'ya duser) -> ik1 onayi
+C) dogrulama mesaji (bitis < baslangic), ret gerekcesi zorunlulugu ve ret
+D) menuler ve calisan1'in baskasinin talebini gorememesi
+"""
+import sys, re
+from ortak import *
+
+SONUC = []
+
+
+def kontrol(ad, kosul, detay=""):
+    SONUC.append((ad, bool(kosul)))
+    print(("PASS " if kosul else "FAIL ") + ad + (f"  [{detay}]" if detay else ""))
+
+
+def mesaj_kapat(page):
+    """Mendix mesaj kutusunu (OK butonlu) bekle, metnini dondur, OK ile kapat."""
+    ok = page.get_by_role("button", name=re.compile("^(OK|Tamam)$", re.I)).last
+    ok.wait_for(timeout=15000)
+    dlg = page.locator(".modal-dialog:has(button:text-is('Tamam')), .modal-dialog:has(button:text-is('OK'))").last
+    metin = dlg.locator(".modal-body, .mx-dialog-body").first.inner_text().strip()
+    ok.click()
+    page.wait_for_load_state("networkidle")
+    return metin
+
+
+def tarih_gir(page, widget, tarih):
+    inp = page.locator(f".mx-name-{widget} input").first
+    inp.click()
+    inp.fill(tarih)
+    inp.press("Tab")
+
+
+def talep_olustur(page, tur, bas, bit, aciklama, gonder=True):
+    git(page, "izinlerim")
+    page.locator(".mx-name-btnYeni").click()
+    page.wait_for_selector(".mx-name-cbTur", timeout=15000)
+    page.locator(".mx-name-cbTur").click()
+    page.get_by_role("option", name=tur).click()
+    tarih_gir(page, "dpBaslangic", bas)
+    tarih_gir(page, "dpBitis", bit)
+    page.locator(".mx-name-taAciklama textarea").fill(aciklama)
+    page.locator(".mx-name-taAciklama textarea").press("Tab")
+    page.wait_for_load_state("networkidle")
+    if gonder:
+        page.locator(".mx-name-btnGonder").click()
+    page.wait_for_load_state("networkidle")
+
+
+def satir_durumu(page, grid, metin):
+    satir = page.locator(f".mx-name-{grid} [role=row]").filter(has_text=metin).first
+    return satir.inner_text().replace("\n", " | ")
+
+
+def kart(page, ad):
+    return page.locator(f".mx-name-{ad}").inner_text().strip()
+
+
+with sync_playwright() as p:
+    browser, ctx_c = tarayici(p)
+    calisan = giris(ctx_c, "calisan1")
+    ctx_y = browser.new_context(viewport={"width": 1366, "height": 900})
+    yonetici = giris(ctx_y, "yonetici1")
+    ctx_i = browser.new_context(viewport={"width": 1366, "height": 900})
+    ik = giris(ctx_i, "ik1")
+
+    # ---------- D) Menuler ----------
+    m_c, m_y, m_i = menu_metni(calisan), menu_metni(yonetici), menu_metni(ik)
+    kontrol("calisan1 menusu: Izinlerim var, Onay bekleyenler / Izin yonetimi yok",
+            "İzinlerim" in m_c and "Onay bekleyenler" not in m_c and "İzin yönetimi" not in m_c, m_c.replace("\n", ", "))
+    kontrol("yonetici1 menusu: Onay bekleyenler var, Izin yonetimi yok",
+            "Onay bekleyenler" in m_y and "İzin yönetimi" not in m_y, m_y.replace("\n", ", "))
+    kontrol("ik1 menusu: Onay bekleyenler ve Izin yonetimi var",
+            "Onay bekleyenler" in m_i and "İzin yönetimi" in m_i, m_i.replace("\n", ", "))
+
+    # ---------- C1) Dogrulama: bitis < baslangic ----------
+    talep_olustur(calisan, "Yıllık İzin", "18.11.2026", "16.11.2026", "ters tarih")
+    hata = calisan.locator(".mx-name-dpBitis .alert, .mx-name-dpBitis .mx-validation-message").first
+    hata.wait_for(timeout=10000)
+    kontrol("Bitis < baslangic: alan bazli Turkce mesaj", "Bitiş tarihi başlangıç tarihinden önce olamaz" in hata.inner_text(), hata.inner_text())
+    ekran(calisan, "c1_dogrulama")
+    calisan.locator(".mx-name-btnVazgec").click()
+    calisan.wait_for_load_state("networkidle")
+
+    # ---------- A) 3 gunluk yillik izin ----------
+    talep_olustur(calisan, "Yıllık İzin", "16.11.2026", "18.11.2026", "A senaryosu")
+    m = mesaj_kapat(calisan)
+    kontrol("A: gonderim mesaji", "yöneticinizin onayına" in m, m)
+    git(calisan, "izinlerim")
+    s = satir_durumu(calisan, "dgTaleplerim", "Yıllık İzin")
+    kontrol("A: calisan1 listesinde Bekliyor, 3 gun", "Bekliyor" in s and "| 3 |" in s, s)
+    ekran(calisan, "a1_izinlerim_bekliyor")
+
+    git(yonetici, "izin-onay")
+    s = satir_durumu(yonetici, "dgEkip", "Güneş")
+    kontrol("A: yonetici1 ekip listesinde Kemal Gunes talebi", "Kemal" in s, s)
+    kontrol("A: yonetici1 IK bolumunu gormuyor", yonetici.locator(".mx-name-dgIK").count() == 0)
+    ekran(yonetici, "a2_onay_bekleyenler_yonetici")
+    yonetici.locator(".mx-name-dgEkip [role=row]").filter(has_text="Güneş").first.locator(".mx-name-lbEkipDetay").click()
+    yonetici.wait_for_selector(".mx-name-btnYoneticiOnayla", timeout=15000)
+    kontrol("A: detayda IK onayi butonu yok", yonetici.locator(".mx-name-btnIKOnayla").count() == 0)
+    ekran(yonetici, "a3_detay_yonetici")
+    yonetici.locator(".mx-name-btnYoneticiOnayla").click()
+    m = mesaj_kapat(yonetici)
+    kontrol("A: yonetici onay mesaji (IK'ya gitmeden)", m.strip().startswith("Talep onaylandı") and "İK" not in m, m)
+    yonetici.wait_for_load_state("networkidle")
+    kontrol("A: onaydan sonra Onayla butonu gizlendi", yonetici.locator(".mx-name-btnYoneticiOnayla").count() == 0)
+
+    git(calisan, "izinlerim")
+    s = satir_durumu(calisan, "dgTaleplerim", "Yıllık İzin")
+    kontrol("A: calisan1 listesinde Onaylandi", "Onaylandı" in s, s)
+    kontrol("A: bakiyede kullanilan 3", kart(calisan, "txtKullanilan") == "3 gün", kart(calisan, "txtKullanilan"))
+    kontrol("A: kalan 17", kart(calisan, "txtKalan") == "17 gün", kart(calisan, "txtKalan"))
+    ekran(calisan, "a4_izinlerim_onaylandi")
+
+    # ---------- B) Ucretsiz izin: yonetici -> IK ----------
+    talep_olustur(calisan, "Ücretsiz İzin", "23.11.2026", "24.11.2026", "B senaryosu")
+    m = mesaj_kapat(calisan)
+    kontrol("B: gonderim mesaji", "yöneticinizin onayına" in m, m)
+    git(yonetici, "izin-onay")
+    yonetici.locator(".mx-name-dgEkip [role=row]").filter(has_text="Ücretsiz").first.locator(".mx-name-lbEkipDetay").click()
+    yonetici.wait_for_selector(".mx-name-btnYoneticiOnayla", timeout=15000)
+    yonetici.locator(".mx-name-btnYoneticiOnayla").click()
+    m = mesaj_kapat(yonetici)
+    kontrol("B: yonetici onayi IK'ya iletildi", "İK onayına iletildi" in m, m)
+
+    git(ik, "izin-onay")
+    s = satir_durumu(ik, "dgIK", "Ücretsiz")
+    kontrol("B: ik1 IK listesinde talep (Yonetici onayi: Ali)", "Kemal" in s and "Ali" in s, s)
+    ekran(ik, "b1_onay_bekleyenler_ik")
+    ik.locator(".mx-name-dgIK [role=row]").filter(has_text="Ücretsiz").first.locator(".mx-name-lbIKDetay").click()
+    ik.wait_for_selector(".mx-name-btnIKOnayla", timeout=15000)
+    kontrol("B: IK detayinda yonetici Onayla butonu yok", ik.locator(".mx-name-btnYoneticiOnayla").count() == 0)
+    ekran(ik, "b2_detay_ik")
+    ik.locator(".mx-name-btnIKOnayla").click()
+    m = mesaj_kapat(ik)
+    kontrol("B: IK onay mesaji", m.strip().startswith("Talep onaylandı"), m)
+
+    git(calisan, "izinlerim")
+    s = satir_durumu(calisan, "dgTaleplerim", "Ücretsiz")
+    kontrol("B: calisan1 listesinde Onaylandi", "Onaylandı" in s, s)
+    kontrol("B: ucretsiz izin yillik bakiyeyi etkilemedi (kullanilan 3)", kart(calisan, "txtKullanilan") == "3 gün", kart(calisan, "txtKullanilan"))
+
+    # ---------- C2) Ret: gerekce zorunlu ----------
+    talep_olustur(calisan, "Mazeret İzni", "26.11.2026", "26.11.2026", "C senaryosu")
+    mesaj_kapat(calisan)
+    git(yonetici, "izin-onay")
+    yonetici.locator(".mx-name-dgEkip [role=row]").filter(has_text="Mazeret").first.locator(".mx-name-lbEkipDetay").click()
+    yonetici.wait_for_selector(".mx-name-btnReddet", timeout=15000)
+    yonetici.locator(".mx-name-btnReddet").click()
+    yonetici.wait_for_selector(".mx-name-btnRetOnay", timeout=15000)
+    yonetici.locator(".mx-name-btnRetOnay").click()
+    hata = yonetici.locator(".mx-name-taRetGerekcesi .alert, .mx-name-taRetGerekcesi .mx-validation-message").first
+    hata.wait_for(timeout=10000)
+    kontrol("C: bos ret gerekcesi reddedildi", "Ret gerekçesini yazınız" in hata.inner_text(), hata.inner_text())
+    ta = yonetici.locator(".mx-name-taRetGerekcesi textarea")
+    ta.fill("Yoğun dönem, başka tarih seçiniz.")
+    ta.press("Tab")
+    yonetici.wait_for_load_state("networkidle")
+    yonetici.locator(".mx-name-btnRetOnay").click()
+    m = mesaj_kapat(yonetici)
+    kontrol("C: ret mesaji", "reddedildi" in m, m)
+    kontrol("C: detayda ret gerekcesi gorunuyor", "Yoğun dönem" in yonetici.locator(".mx-name-ctnRetGerekcesi").inner_text())
+    ekran(yonetici, "c2_detay_reddedildi")
+    git(calisan, "izinlerim")
+    s = satir_durumu(calisan, "dgTaleplerim", "Mazeret")
+    kontrol("C: calisan1 listesinde Reddedildi", "Reddedildi" in s, s)
+
+    # ---------- D) calisan1 baskasinin talebini goremez ----------
+    # yonetici1 (Ali Yildiz) kendi adina bir talep olusturur
+    talep_olustur(yonetici, "Yıllık İzin", "07.12.2026", "08.12.2026", "Ali'nin talebi")
+    m = mesaj_kapat(yonetici)
+    git(calisan, "izinlerim")
+    satirlar = calisan.locator(".mx-name-dgTaleplerim [role=row]").all_inner_texts()
+    kontrol("D: calisan1 listesinde Ali'nin talebi yok (yalniz kendi 3 talebi)",
+            not any("Ali'nin" in r or "12/7" in r or "07.12.2026" in r for r in satirlar) and len(satirlar) - 1 == 3,
+            f"{len(satirlar) - 1} satir")
+    # Sunucu tarafi: IK'ya ozel gridin veri istegini calisan1 oturumuyla tekrar gonder
+    from sunucu_kontrol import ik_grid_op, tekrar_gonder, ozet
+    st, adet, ac = ozet(tekrar_gonder(calisan, ik_grid_op()))
+    print("  calisan1 -> IK grid istegi:", st, adet, ac)
+    kontrol("D: calisan1, IK gridinin sunucu istegini gonderince baskasinin talebini alamaz",
+            adet == 3 and set(ac) == {"KE0014"}, f"HTTP {st}, {adet} kayit, siciller {ac}")
+    st, adet, ac = ozet(tekrar_gonder(ik, ik_grid_op()))
+    kontrol("D: ayni istek ik1 ile tum 4 talebi dondurur (kontrol grubu)", adet == 4 and "KE0011" in ac, f"HTTP {st}, {adet} kayit, siciller {ac}")
+    calisan.goto(BASE + "/p/tum-izin-talepleri")
+    calisan.wait_for_load_state("networkidle")
+    kontrol("D: calisan1 IK listesine (tum-izin-talepleri) giremez", calisan.locator(".mx-name-dgTum").count() == 0)
+    ekran(calisan, "d1_tum_talepler_calisan")
+
+    # ---------- Mobil gorunum ----------
+    ctx_m = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    mobil = giris(ctx_m, "calisan1")
+    git(mobil, "izinlerim")
+    ekran(mobil, "m1_izinlerim_mobil")
+    yatay = mobil.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1")
+    kontrol("Mobil (390px): Izinlerim yatay tasma yok", not yatay)
+    kontrol("Mobil: tablo gizli, kart listesi gorunur (3 kart)",
+            not mobil.locator(".mx-name-dgTaleplerim").is_visible() and mobil.locator(".mx-name-ctnTaleplerimMobilKart").count() == 3)
+    mobil.locator(".mx-name-ctnTaleplerimMobilKart").first.click()
+    mobil.wait_for_selector(".mx-name-txtDetayDurum", timeout=15000)
+    ekran(mobil, "m2_detay_mobil")
+    kontrol("Mobil: karta dokununca detay acilir", mobil.locator(".mx-name-txtDetayDurum").is_visible())
+    git(calisan, "izinlerim")
+    kontrol("Masaustu: kart listesi gizli, tablo gorunur",
+            calisan.locator(".mx-name-dgTaleplerim").is_visible() and not calisan.locator(".mx-name-lvTaleplerimMobil").is_visible())
+    cikis(mobil)
+    ctx_m2 = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    mobil = giris(ctx_m2, "ik1")
+    git(mobil, "izin-onay")
+    ekran(mobil, "m3_onay_bekleyenler_ik_mobil")
+    kontrol("Mobil ik1: onay bekleyenlerde yatay tasma yok",
+            not mobil.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1"))
+
+    for pg in (calisan, yonetici, ik, mobil):
+        cikis(pg)
+    browser.close()
+
+basarisiz = [a for a, ok in SONUC if not ok]
+print(f"\n{len(SONUC) - len(basarisiz)}/{len(SONUC)} kontrol gecti")
+sys.exit(1 if basarisiz else 0)

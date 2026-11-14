@@ -1,0 +1,292 @@
+mdl 1;
+
+/**
+ * Vitrin verisi: sunum/ekran goruntusu icin gercekci etkinlik verisi (izin talepleri, duyurular, okuma kayitlari,
+ * belge talepleri, izin bakiyeleri). Tarihler bugune gore goreli oldugundan takvim her zaman dolu gorunur.
+ * Yalnizca Ortak.VitrinVeriYukle = true iken ve veritabaninda hic izin talebi yokken calisir (testleri etkilemez).
+ */
+create or modify constant Ortak.VitrinVeriYukle (
+  Type: Boolean,
+  DefaultValue: false
+);
+
+/**
+ * Tek bir izin talebi olusturur; gun sayisi is kurallariyla hesaplanir, onay bilgileri duruma gore doldurulur.
+ * @param $SicilNo Calisan sicil no
+ * @param $TurAdi Izin turu adi
+ * @param $BaslangicOfset Bugune gore baslangic (gun; negatif = gecmis)
+ * @param $GunSayisi Takvim gunu uzunlugu
+ * @param $Durum Talep durumu
+ * @param $Aciklama Aciklama
+ * @param $RetGerekcesi Reddedildiyse gerekce (bos metin = yok)
+ */
+create or modify microflow Ortak.SUB_VitrinIzin (
+  $SicilNo: String,
+  $TurAdi: String,
+  $BaslangicOfset: Integer,
+  $GunSayisi: Integer,
+  $Durum: enum Ortak.TalepDurumu,
+  $Aciklama: String,
+  $RetGerekcesi: String
+)
+folder 'DemoVeri'
+begin
+  retrieve $Calisan from IK_Temel.Calisan where SicilNo = $SicilNo first;
+  retrieve $Tur from Izin.IzinTuru where Ad = $TurAdi first;
+  retrieve $IKCalisan from IK_Temel.Calisan where SicilNo = 'KE0002' first;
+  if $Calisan = empty or $Tur = empty then
+    return;
+  end if;
+  $Bugun = call microflow Izin.SUB_Izin_Bugun();
+  declare $Baslangic DateTime = addDaysUTC($Bugun, $BaslangicOfset);
+  declare $HaftaGunu String = formatDateTimeUTC($Baslangic, 'u');
+  if $HaftaGunu = '6' then
+    set $Baslangic = addDaysUTC($Baslangic, 2);
+  elsif $HaftaGunu = '7' then
+    set $Baslangic = addDaysUTC($Baslangic, 1);
+  end if;
+  $Talep = create Izin.IzinTalebi (
+    Baslangic = $Baslangic,
+    Bitis = addDaysUTC($Baslangic, $GunSayisi - 1),
+    YarimGun = false,
+    Aciklama = $Aciklama,
+    Durum = $Durum,
+    TalepTarihi = addDaysUTC($Bugun, -6),
+    Izin.IzinTalebi_Calisan = $Calisan,
+    Izin.IzinTalebi_IzinTuru = $Tur
+  ) commit;
+  $Gun = call microflow Izin.SUB_Izin_GunHesapla(IzinTalebi = $Talep);
+  change $Talep (GunSayisi = $Gun) commit;
+  if $Durum = Ortak.TalepDurumu.YoneticiOnayladi or $Durum = Ortak.TalepDurumu.Onaylandi then
+    change $Talep (YoneticiOnayTarihi = addDaysUTC($Bugun, -4), Izin.IzinTalebi_YoneticiOnaylayan = $Calisan/IK_Temel.Calisan_Yonetici) commit;
+  end if;
+  if $Durum = Ortak.TalepDurumu.Onaylandi then
+    change $Talep (OnayTarihi = addDaysUTC($Bugun, -3), Izin.IzinTalebi_Onaylayan = $IKCalisan) commit;
+  end if;
+  if $Durum = Ortak.TalepDurumu.Reddedildi then
+    change $Talep (RetGerekcesi = $RetGerekcesi) commit;
+  end if;
+end;
+
+/**
+ * Duyuru olusturur (BitisTarihi bos).
+ * @param $Baslik Baslik
+ * @param $Icerik Metin
+ * @param $Kategori Kategori
+ * @param $Zorunlu Zorunlu okuma mi
+ * @param $YayinOfset Bugune gore yayin tarihi (gun)
+ * @param $SonOkumaOfset Zorunluysa bugune gore son okuma tarihi (gun)
+ * @returns Olusturulan duyuru
+ */
+create or modify microflow Ortak.SUB_VitrinDuyuru (
+  $Baslik: String,
+  $Icerik: String,
+  $Kategori: enum Icerik.DuyuruKategori,
+  $Zorunlu: Boolean,
+  $YayinOfset: Integer,
+  $SonOkumaOfset: Integer
+)
+returns Icerik.Duyuru as $Duyuru
+folder 'DemoVeri'
+begin
+  $Bugun = call microflow Izin.SUB_Izin_Bugun();
+  $Duyuru = create Icerik.Duyuru (
+    Baslik = $Baslik,
+    Icerik = $Icerik,
+    Kategori = $Kategori,
+    ZorunluOkuma = $Zorunlu,
+    YayinTarihi = addDaysUTC($Bugun, $YayinOfset),
+    Surum = 1,
+    SurumTarihi = addDaysUTC($Bugun, $YayinOfset)
+  ) commit;
+  if $Zorunlu then
+    change $Duyuru (SonOkumaTarihi = addDaysUTC($Bugun, $SonOkumaOfset)) commit;
+  end if;
+  return $Duyuru;
+end;
+
+/**
+ * Duyuru icin okuma kayitlari: calisanlarin her birinde $Oran'a gore (Oran=4 -> dortte uc) okunmus sayilir.
+ * @param $Duyuru Duyuru
+ * @param $SadeceManisa true ise yalnizca Manisa calisanlari hedef kitledir
+ * @param $Oran Her $Oran'inci calisan okumamis kalir
+ */
+create or modify microflow Ortak.SUB_VitrinOkumalar (
+  $Duyuru: Icerik.Duyuru,
+  $SadeceManisa: Boolean,
+  $Oran: Integer
+)
+folder 'DemoVeri'
+begin
+  retrieve $Calisanlar from IK_Temel.Calisan where Aktif = true;
+  declare $Sayac Integer = 0;
+  $Kayitlar = create list of Icerik.OkumaKaydi;
+  loop $Calisan in $Calisanlar
+  begin
+    if not($SadeceManisa) or $Calisan/Lokasyon = IK_Temel.Lokasyon.Manisa then
+      set $Sayac = $Sayac + 1;
+      if $Sayac mod $Oran != 0 then
+        $Kayit = create Icerik.OkumaKaydi (
+          OkunmaTarihi = addDaysUTC($Duyuru/YayinTarihi, 1),
+          Surum = 1,
+          Gecerli = true,
+          Icerik.OkumaKaydi_Calisan = $Calisan,
+          Icerik.OkumaKaydi_Duyuru = $Duyuru
+        );
+        add $Kayit to $Kayitlar;
+      end if;
+    end if;
+  end loop;
+  commit $Kayitlar without events;
+end;
+
+/**
+ * Belge talebi olusturur.
+ * @param $SicilNo Calisan sicil no
+ * @param $Tur Belge turu
+ * @param $Durum Talep durumu
+ * @param $TalepOfset Bugune gore talep tarihi (gun; negatif)
+ * @param $HazirlikGun Hazirlandi/TeslimEdildi ise talepten hazirlanmaya gecen gun
+ * @param $Aciklama Aciklama
+ * @param $RetGerekcesi Reddedildiyse gerekce
+ */
+create or modify microflow Ortak.SUB_VitrinBelge (
+  $SicilNo: String,
+  $Tur: enum Belge.BelgeTuru,
+  $Durum: enum Belge.BelgeTalepDurumu,
+  $TalepOfset: Integer,
+  $HazirlikGun: Integer,
+  $Aciklama: String,
+  $RetGerekcesi: String
+)
+folder 'DemoVeri'
+begin
+  retrieve $Calisan from IK_Temel.Calisan where SicilNo = $SicilNo first;
+  if $Calisan = empty then
+    return;
+  end if;
+  $Bugun = call microflow Izin.SUB_Izin_Bugun();
+  declare $TalepTarihi DateTime = addDaysUTC($Bugun, $TalepOfset);
+  $Talep = create Belge.BelgeTalebi (
+    BelgeTuru = $Tur,
+    Aciklama = $Aciklama,
+    Durum = $Durum,
+    TalepTarihi = $TalepTarihi,
+    Belge.BelgeTalebi_Calisan = $Calisan
+  ) commit;
+  if $Durum = Belge.BelgeTalepDurumu.Hazirlandi or $Durum = Belge.BelgeTalepDurumu.TeslimEdildi then
+    change $Talep (HazirlanmaTarihi = addDaysUTC($TalepTarihi, $HazirlikGun)) commit;
+  end if;
+  if $Durum = Belge.BelgeTalepDurumu.TeslimEdildi then
+    change $Talep (TeslimTarihi = addDaysUTC($TalepTarihi, $HazirlikGun + 1)) commit;
+  end if;
+  if $Durum = Belge.BelgeTalepDurumu.Reddedildi then
+    change $Talep (RetGerekcesi = $RetGerekcesi) commit;
+  end if;
+end;
+
+/**
+ * Vitrin: izin talepleri (onayli, bekleyen, reddedilen, iptal).
+ */
+create or modify microflow Ortak.SUB_VitrinIzinler ()
+folder 'DemoVeri'
+begin
+  -- Izin talepleri: onaylanmis (gecmis + takvimde gorunen), onay bekleyen, reddedilen, iptal
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0014', TurAdi = 'Yıllık İzin', BaslangicOfset = -40, GunSayisi = 7, Durum = Ortak.TalepDurumu.Onaylandi, Aciklama = 'Aile ziyareti', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0014', TurAdi = 'Mazeret İzni', BaslangicOfset = -12, GunSayisi = 1, Durum = Ortak.TalepDurumu.Onaylandi, Aciklama = 'Tapu işlemi', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0014', TurAdi = 'Yıllık İzin', BaslangicOfset = 21, GunSayisi = 6, Durum = Ortak.TalepDurumu.Bekliyor, Aciklama = 'Yıl sonu tatili', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0015', TurAdi = 'Yıllık İzin', BaslangicOfset = 14, GunSayisi = 7, Durum = Ortak.TalepDurumu.Bekliyor, Aciklama = 'Düğün', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0013', TurAdi = 'Mazeret İzni', BaslangicOfset = 3, GunSayisi = 1, Durum = Ortak.TalepDurumu.Bekliyor, Aciklama = 'Resmi işlem', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0017', TurAdi = 'Raporlu İzin', BaslangicOfset = -2, GunSayisi = 5, Durum = Ortak.TalepDurumu.YoneticiOnayladi, Aciklama = 'Doktor raporu', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0015', TurAdi = 'Ücretsiz İzin', BaslangicOfset = 35, GunSayisi = 12, Durum = Ortak.TalepDurumu.YoneticiOnayladi, Aciklama = 'Kişisel nedenler', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0003', TurAdi = 'Yıllık İzin', BaslangicOfset = 12, GunSayisi = 6, Durum = Ortak.TalepDurumu.Bekliyor, Aciklama = 'Yıl sonu planı', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0005', TurAdi = 'Yıllık İzin', BaslangicOfset = 3, GunSayisi = 6, Durum = Ortak.TalepDurumu.Onaylandi, Aciklama = 'Kısa tatil', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0006', TurAdi = 'Yıllık İzin', BaslangicOfset = -2, GunSayisi = 7, Durum = Ortak.TalepDurumu.Onaylandi, Aciklama = 'Tatil', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0008', TurAdi = 'Yıllık İzin', BaslangicOfset = 10, GunSayisi = 7, Durum = Ortak.TalepDurumu.Onaylandi, Aciklama = 'Aile tatili', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0010', TurAdi = 'Yıllık İzin', BaslangicOfset = 4, GunSayisi = 5, Durum = Ortak.TalepDurumu.Onaylandi, Aciklama = 'Dinlenme', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0011', TurAdi = 'Yıllık İzin', BaslangicOfset = -20, GunSayisi = 7, Durum = Ortak.TalepDurumu.Onaylandi, Aciklama = 'Tatil', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0018', TurAdi = 'Yıllık İzin', BaslangicOfset = 5, GunSayisi = 5, Durum = Ortak.TalepDurumu.Onaylandi, Aciklama = 'Seyahat', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0020', TurAdi = 'Mazeret İzni', BaslangicOfset = 5, GunSayisi = 1, Durum = Ortak.TalepDurumu.Onaylandi, Aciklama = 'Çocuğun okul işlemi', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0022', TurAdi = 'Yıllık İzin', BaslangicOfset = 12, GunSayisi = 7, Durum = Ortak.TalepDurumu.Onaylandi, Aciklama = 'Tatil', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0023', TurAdi = 'Yıllık İzin', BaslangicOfset = 17, GunSayisi = 7, Durum = Ortak.TalepDurumu.Onaylandi, Aciklama = 'Yılbaşı öncesi', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0009', TurAdi = 'Yıllık İzin', BaslangicOfset = -9, GunSayisi = 5, Durum = Ortak.TalepDurumu.Onaylandi, Aciklama = 'Dinlenme', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0012', TurAdi = 'Yıllık İzin', BaslangicOfset = 8, GunSayisi = 7, Durum = Ortak.TalepDurumu.Onaylandi, Aciklama = 'Tatil', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0016', TurAdi = 'Raporlu İzin', BaslangicOfset = -6, GunSayisi = 4, Durum = Ortak.TalepDurumu.Onaylandi, Aciklama = 'Grip', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0002', TurAdi = 'Yıllık İzin', BaslangicOfset = 5, GunSayisi = 5, Durum = Ortak.TalepDurumu.Onaylandi, Aciklama = 'Yıl sonu', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0025', TurAdi = 'Yıllık İzin', BaslangicOfset = 24, GunSayisi = 6, Durum = Ortak.TalepDurumu.Bekliyor, Aciklama = 'Tatil', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0021', TurAdi = 'Yıllık İzin', BaslangicOfset = 7, GunSayisi = 10, Durum = Ortak.TalepDurumu.Reddedildi, Aciklama = 'Uzun tatil', RetGerekcesi = 'Dönem yoğunluğu nedeniyle bu tarihler için uygun görülmedi.');
+  call microflow Ortak.SUB_VitrinIzin(SicilNo = 'KE0007', TurAdi = 'Mazeret İzni', BaslangicOfset = 4, GunSayisi = 1, Durum = Ortak.TalepDurumu.IptalEdildi, Aciklama = 'Plan değişti', RetGerekcesi = '');
+end;
+
+/**
+ * Vitrin: duyurular ve okuma kayitlari.
+ */
+create or modify microflow Ortak.SUB_VitrinDuyurular ()
+folder 'DemoVeri'
+begin
+  -- Duyurular ve okuma kayitlari
+  $D1 = call microflow Ortak.SUB_VitrinDuyuru(Baslik = 'Yıl sonu izin planlaması', Icerik = 'Yıl sonu izin planlarınızı ay sonuna kadar yöneticinize iletiniz. Kritik üretim haftalarında aynı anda en fazla iki kişi izinli olabilir.', Kategori = Icerik.DuyuruKategori.Duyuru, Zorunlu = false, YayinOfset = -3, SonOkumaOfset = 0);
+  $D2 = call microflow Ortak.SUB_VitrinDuyuru(Baslik = 'Bilgi güvenliği politikası (v2)', Icerik = 'Güncellenen bilgi güvenliği politikası yürürlüktedir. Parola kuralları, kişisel veri kullanımı ve USB aygıt kısıtları değişmiştir. Tüm çalışanların okuyup onaylaması zorunludur.', Kategori = Icerik.DuyuruKategori.Politika, Zorunlu = true, YayinOfset = -10, SonOkumaOfset = 7);
+  $D3 = call microflow Ortak.SUB_VitrinDuyuru(Baslik = 'İş sağlığı ve güvenliği eğitimi (Manisa fabrika)', Icerik = 'Manisa OSB fabrika çalışanları için yıllık İSG eğitimi tamamlanmalıdır. Eğitim sonrası bu duyuruyu onaylayınız.', Kategori = Icerik.DuyuruKategori.Duyuru, Zorunlu = true, YayinOfset = -20, SonOkumaOfset = -5);
+  change $D3 (HedefLokasyon = IK_Temel.Lokasyon.Manisa) commit;
+  $D4 = call microflow Ortak.SUB_VitrinDuyuru(Baslik = 'Çalışma saatleri ve vardiya düzeni', Icerik = 'Merkez ofis 08:30-17:30, fabrika vardiyaları 06:00-14:00, 14:00-22:00 ve 22:00-06:00 olarak uygulanır.', Kategori = Icerik.DuyuruKategori.SSS, Zorunlu = false, YayinOfset = -30, SonOkumaOfset = 0);
+  $D5 = call microflow Ortak.SUB_VitrinDuyuru(Baslik = 'Harcırah talep formu', Icerik = 'Yurt içi seyahat harcırah talepleri için güncel form kullanılmalıdır. Form Finans biriminden alınabilir.', Kategori = Icerik.DuyuruKategori.Form, Zorunlu = false, YayinOfset = -25, SonOkumaOfset = 0);
+  call microflow Ortak.SUB_VitrinOkumalar(Duyuru = $D2, SadeceManisa = false, Oran = 4);
+  call microflow Ortak.SUB_VitrinOkumalar(Duyuru = $D3, SadeceManisa = true, Oran = 3);
+end;
+
+/**
+ * Vitrin: belge talepleri.
+ */
+create or modify microflow Ortak.SUB_VitrinBelgeler ()
+folder 'DemoVeri'
+begin
+  -- Belge talepleri
+  call microflow Ortak.SUB_VitrinBelge(SicilNo = 'KE0014', Tur = Belge.BelgeTuru.CalismaBelgesi, Durum = Belge.BelgeTalepDurumu.Bekliyor, TalepOfset = -2, HazirlikGun = 0, Aciklama = 'Banka kredi başvurusu için', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinBelge(SicilNo = 'KE0014', Tur = Belge.BelgeTuru.MaasYazisi, Durum = Belge.BelgeTalepDurumu.TeslimEdildi, TalepOfset = -25, HazirlikGun = 2, Aciklama = 'Vize başvurusu', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinBelge(SicilNo = 'KE0005', Tur = Belge.BelgeTuru.SGKDokumu, Durum = Belge.BelgeTalepDurumu.Hazirlandi, TalepOfset = -6, HazirlikGun = 3, Aciklama = 'Kişisel arşiv', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinBelge(SicilNo = 'KE0008', Tur = Belge.BelgeTuru.CalismaBelgesi, Durum = Belge.BelgeTalepDurumu.TeslimEdildi, TalepOfset = -40, HazirlikGun = 1, Aciklama = 'Kira sözleşmesi', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinBelge(SicilNo = 'KE0012', Tur = Belge.BelgeTuru.MaasYazisi, Durum = Belge.BelgeTalepDurumu.TeslimEdildi, TalepOfset = -30, HazirlikGun = 4, Aciklama = 'Kredi', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinBelge(SicilNo = 'KE0019', Tur = Belge.BelgeTuru.CalismaBelgesi, Durum = Belge.BelgeTalepDurumu.Bekliyor, TalepOfset = -1, HazirlikGun = 0, Aciklama = 'Okul kaydı', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinBelge(SicilNo = 'KE0022', Tur = Belge.BelgeTuru.Diger, Durum = Belge.BelgeTalepDurumu.Reddedildi, TalepOfset = -9, HazirlikGun = 0, Aciklama = 'Kıdem belgesi', RetGerekcesi = 'Talep edilen belge türü için Genel Müdürlük onayı gerekir.');
+  call microflow Ortak.SUB_VitrinBelge(SicilNo = 'KE0016', Tur = Belge.BelgeTuru.CalismaBelgesi, Durum = Belge.BelgeTalepDurumu.Bekliyor, TalepOfset = -3, HazirlikGun = 0, Aciklama = 'Konsolosluk', RetGerekcesi = '');
+  call microflow Ortak.SUB_VitrinBelge(SicilNo = 'KE0023', Tur = Belge.BelgeTuru.SGKDokumu, Durum = Belge.BelgeTalepDurumu.TeslimEdildi, TalepOfset = -18, HazirlikGun = 2, Aciklama = 'Emeklilik hesabı', RetGerekcesi = '');
+end;
+
+/**
+ * Vitrin: tum calisanlar icin guncel yil izin bakiyeleri.
+ */
+create or modify microflow Ortak.SUB_VitrinBakiyeler ()
+folder 'DemoVeri'
+begin
+  -- Izin bakiyeleri (rapor ve Izinlerim sayfalari icin tum calisanlar)
+  $Bugun = call microflow Izin.SUB_Izin_Bugun();
+  declare $Yil Integer = parseInteger(formatDateTimeUTC($Bugun, 'yyyy'));
+  retrieve $Hepsi from IK_Temel.Calisan where Aktif = true;
+  loop $C in $Hepsi
+  begin
+    $Bakiye = call microflow Izin.SUB_Bakiye_Hesapla(Calisan = $C, Yil = $Yil);
+  end loop;
+end;
+
+/**
+ * Vitrin verisini yukler (sabit true ve izin talebi yoksa). Cagri: Ortak.ASU_Baslangic, demo veriden sonra.
+ */
+create or modify microflow Ortak.SUB_VitrinVeri ()
+folder 'DemoVeri'
+begin
+  if not(@Ortak.VitrinVeriYukle) then
+    return;
+  end if;
+  retrieve $Mevcut from Izin.IzinTalebi first;
+  if $Mevcut != empty then
+    log info node 'DemoVeri' 'İzin talepleri var; vitrin verisi yüklenmedi.';
+    return;
+  end if;
+  log info node 'DemoVeri' 'Vitrin verisi yükleniyor...';
+  call microflow Ortak.SUB_VitrinIzinler();
+  call microflow Ortak.SUB_VitrinDuyurular();
+  call microflow Ortak.SUB_VitrinBelgeler();
+  call microflow Ortak.SUB_VitrinBakiyeler();
+  log info node 'DemoVeri' 'Vitrin verisi yüklendi.';
+end;

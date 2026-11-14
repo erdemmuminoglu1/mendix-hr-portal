@@ -1,0 +1,187 @@
+// IKPortal – Ekip izin takvimi (Faz 2 / Parca 1). Izgara Mendix list view'i (lvTakvim) uzerine kurulur:
+// her hucre bir list view ogesi; satir basina 1 ad + N gun sutunu (takvim-gun-28..31 sinifi).
+// Renkler tema degiskenlerinden; acik ve karanlik modda calisir.
+
+.takvim-araclar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-small, 8px);
+  margin-bottom: var(--spacing-medium, 16px);
+
+  .takvim-ay {
+    margin: 0 var(--spacing-small, 8px);
+    min-width: 9em;
+    text-align: center;
+  }
+
+  .form-group {
+    margin: 0 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 260px;
+
+    .control-label {
+      padding: 0;
+      width: auto;
+    }
+  }
+}
+
+.takvim-aciklama {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: var(--spacing-small, 8px);
+}
+
+.takvim-lejant {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-size-small, 12px);
+
+  &::before {
+    content: "";
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    border: 1px solid var(--border-color-default);
+    background: var(--takvim-renk, transparent);
+  }
+}
+
+:root {
+  --takvim-izinli: #2e9e6a;
+  --takvim-yarim: #8fd3b2;
+  --takvim-bekliyor: #e8b23a;
+  --takvim-tatil: color-mix(in srgb, var(--border-color-default) 55%, transparent);
+  --takvim-haftasonu: color-mix(in srgb, var(--border-color-default) 30%, transparent);
+}
+
+.takvim-Izinli { --takvim-renk: var(--takvim-izinli); }
+.takvim-YarimGun { --takvim-renk: var(--takvim-yarim); }
+.takvim-OnayBekliyor { --takvim-renk: var(--takvim-bekliyor); }
+.takvim-Tatil { --takvim-renk: var(--takvim-tatil); }
+.takvim-HaftaSonu { --takvim-renk: var(--takvim-haftasonu); }
+
+.takvim-kaydir {
+  overflow-x: auto;
+  border: 1px solid var(--border-color-default);
+  border-radius: var(--border-radius-default, 6px);
+}
+
+.izin-takvim {
+  > ul {
+    display: grid;
+    grid-template-columns: minmax(150px, 190px) repeat(31, minmax(28px, 1fr));
+    margin: 0;
+    padding: 0;
+    min-width: 1060px;
+  }
+  &.takvim-gun-28 > ul { grid-template-columns: minmax(150px, 190px) repeat(28, minmax(28px, 1fr)); min-width: 980px; }
+  &.takvim-gun-29 > ul { grid-template-columns: minmax(150px, 190px) repeat(29, minmax(28px, 1fr)); min-width: 1000px; }
+  &.takvim-gun-30 > ul { grid-template-columns: minmax(150px, 190px) repeat(30, minmax(28px, 1fr)); min-width: 1030px; }
+
+  > ul > li {
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: transparent;
+    cursor: default;
+    min-width: 0;
+
+    &:hover, &:focus, &.selected {
+      background: transparent;
+    }
+
+    // list view her ogeyi bir data view'a sarar; hucre tum genisligi ve yuksekligi doldursun
+    > .mx-dataview,
+    > .mx-dataview > .mx-dataview-content {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+  }
+
+  // Bos liste mesaji izgarayi bozmasin
+  > ul > li.mx-listview-empty {
+    padding: 16px;
+    grid-column: 1 / -1;
+  }
+}
+
+.takvim-hucre {
+  width: 100%;
+  height: 34px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-small, 12px);
+  border-right: 1px solid color-mix(in srgb, var(--border-color-default) 35%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color-default) 35%, transparent);
+  line-height: 1.1;
+
+  .takvim-alt {
+    font-size: 10px;
+    opacity: 0.75;
+  }
+
+  &.takvim-Kose,
+  &.takvim-Ad {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    align-items: flex-start;
+    padding: 0 10px;
+    background: var(--bg-color-secondary, var(--bg-color));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  &.takvim-GunBasligi {
+    height: 40px;
+    font-weight: 600;
+  }
+
+  &.takvim-HaftaSonu { background: var(--takvim-haftasonu); }
+  &.takvim-Tatil { background: var(--takvim-tatil); }
+
+  &.takvim-Gun.takvim-Izinli { background: var(--takvim-izinli); color: #fff; font-weight: 600; }
+  &.takvim-Gun.takvim-YarimGun {
+    background: linear-gradient(135deg, var(--takvim-izinli) 50%, transparent 50%);
+    color: #fff;
+    font-weight: 600;
+  }
+  &.takvim-Gun.takvim-OnayBekliyor {
+    background: repeating-linear-gradient(45deg, var(--takvim-bekliyor), var(--takvim-bekliyor) 4px, transparent 4px, transparent 8px);
+    font-weight: 600;
+  }
+
+  &.takvim-bugun.takvim-GunBasligi {
+    box-shadow: inset 0 -3px 0 var(--brand-primary);
+  }
+  &.takvim-bugun.takvim-Gun {
+    box-shadow: inset 2px 0 0 var(--brand-primary), inset -2px 0 0 var(--brand-primary);
+  }
+
+  &.takvim-ben.takvim-Ad {
+    font-weight: 700;
+  }
+}
+
+.takvim-izin {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color-default) 35%, transparent);
+
+  .takvim-izin-ad {
+    font-weight: 600;
+    min-width: 180px;
+  }
+}

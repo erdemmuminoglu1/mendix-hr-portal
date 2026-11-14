@@ -1,0 +1,875 @@
+mdl 1;
+-- Icerik modulu — duyurular, politikalar, SSS ve zorunlu okuma kaydi.
+-- Gorunurluk (03_guvenlik.mdl): Calisan yayin tarihi gelmis, bitis tarihi gecmemis duyurulari okur; hedefsiz duyuru
+-- herkese, hedefli duyuru yalnizca hesaplanmis hedef kitleye (Duyuru_Hedef). Duyuru ve OkumaKaydi yalnizca bu
+-- microflow'larla olusur / silinir.
+-- hedefleme birim + pozisyon + lokasyon + yaka tipi (bos olcut kisit koymaz, dolu olcutler VE);
+-- zorunlu okumada son tarih (gecikenler ana sayfada ve okuma durumunda); zorunlu duyurunun icerigi degisince surum
+-- artar, eski surumun okuma kayitlari gecersiz olur (Gecerli = false) ve calisan yeniden onaylar.
+
+-- ===================== Ekran yardimci entity'leri (kalici degil) =====================
+
+create or modify enumeration "Icerik"."OkumaDurumu" (
+  "Okudu" 'Okudu',
+  "EskiSurum" 'Eski sürümü okudu',
+  "Okumadi" 'Okumadı',
+  "Gecikti" 'Gecikti'
+);
+
+create or modify enumeration "Icerik"."OkumaFiltresi" (
+  "Tumu" 'Tümü',
+  "Okumayan" 'Okumayanlar',
+  "Geciken" 'Gecikenler'
+);
+
+/** Duyuru_Detay: oturumdaki calisanin bu duyuruyu okuma durumu. */
+create or modify non-persistent entity "Icerik"."OkumaBilgisi" (
+  "Okundu": Boolean default false,
+  "OkunmaTarihi": DateTime,
+  /** Faz 2 P2: onceki surumu onaylamis, guncel surumu onaylamamis */
+  "EskiSurumOkundu": Boolean default false,
+  /** Faz 2 P2: zorunlu, okunmamis ve son okuma tarihi gecmis */
+  "Gecikti": Boolean default false
+);
+
+/** Duyuru_OkumaDurumu: hedef kitledeki bir calisanin okuma durumu. */
+create or modify non-persistent entity "Icerik"."OkumaSatiri" (
+  "SicilNo": String(20),
+  "AdSoyad": String(200),
+  "Birim": String(100),
+  "Okundu": Boolean default false,
+  "OkunmaTarihi": DateTime,
+  "Durum": Enumeration(Icerik.OkumaDurumu)
+);
+
+/** Duyuru_OkumaDurumu ust bolumu: hedef, okuyan, geciken sayilari ve satir filtresi. */
+create or modify non-persistent entity "Icerik"."OkumaOzeti" (
+  "Hedef": Integer default 0,
+  "Okuyan": Integer default 0,
+  "Geciken": Integer default 0,
+  "Oran": Decimal default 0,
+  "Filtre": Enumeration(Icerik.OkumaFiltresi) default 'Tumu'
+);
+
+-- satirlar ozetin iki listesinde (tumu + filtreye gore gorunen); bellekte ozetten okunabilsin diye ozet sahip.
+create or modify association "Icerik"."OkumaOzeti_Tum" from "Icerik"."OkumaOzeti" to "Icerik"."OkumaSatiri" type ReferenceSet;
+create or modify association "Icerik"."OkumaOzeti_Gorunen" from "Icerik"."OkumaOzeti" to "Icerik"."OkumaSatiri" type ReferenceSet;
+
+grant read * on entity "Icerik"."OkumaBilgisi" to "Icerik"."Calisan";
+grant read * on entity "Icerik"."OkumaSatiri" to "Icerik"."IKUzmani";
+grant read *, write (Filtre) on entity "Icerik"."OkumaOzeti" to "Icerik"."IKUzmani";
+
+-- ===================== Hesaplama ve dogrulama =====================
+
+/**
+ * Calisan bu duyurunun guncel surumunu okudu mu (gecerli okuma kaydi var mi).
+ * @param $Duyuru Duyuru
+ * @param $Calisan Calisan
+ * @returns Okuma kaydi; yoksa empty
+ */
+create or modify microflow "Icerik"."SUB_Duyuru_OkumaKaydi" (
+  $Duyuru: Icerik.Duyuru,
+  $Calisan: IK_Temel.Calisan
+)
+returns Icerik.OkumaKaydi as $Kayit
+folder 'Hesaplama'
+begin
+  retrieve $Kayit from Icerik.OkumaKaydi
+    where [Icerik.OkumaKaydi_Duyuru = $Duyuru and Icerik.OkumaKaydi_Calisan = $Calisan and Gecerli = true()]
+    first;
+  return $Kayit;
+end;
+
+/**
+ * Duyurunun hedefleme olcutu var mi (birim, pozisyon, lokasyon ya da yaka tipi).
+ * @param $Duyuru Duyuru
+ * @returns true ise hedefli
+ */
+create or modify microflow "Icerik"."SUB_Duyuru_HedefliMi" (
+  $Duyuru: Icerik.Duyuru
+)
+returns Boolean
+folder 'Hesaplama'
+begin
+  retrieve $Birimler from $Duyuru/Icerik.Duyuru_Birim;
+  retrieve $Pozisyonlar from $Duyuru/Icerik.Duyuru_Pozisyon;
+  $BirimSayisi = count $Birimler;
+  $PozisyonSayisi = count $Pozisyonlar;
+  return $BirimSayisi > 0 or $PozisyonSayisi > 0 or $Duyuru/HedefLokasyon != empty or $Duyuru/HedefYakaTipi != empty;
+end;
+
+/**
+ * Duyurunun hedef kitlesi: aktif calisanlar; her dolu olcut (birim, pozisyon, lokasyon, yaka tipi) kitleyi daraltir.
+ * @param $Duyuru Duyuru
+ * @returns Hedef calisanlar (sicile gore)
+ */
+create or modify microflow "Icerik"."SUB_Duyuru_HedefKitle" (
+  $Duyuru: Icerik.Duyuru
+)
+returns List of IK_Temel.Calisan as $Hedef
+folder 'Hesaplama'
+begin
+  retrieve $Hedef from IK_Temel.Calisan where [Aktif = true] sort by SicilNo asc;
+  retrieve $Birimler from $Duyuru/Icerik.Duyuru_Birim;
+  $BirimSayisi = count $Birimler;
+  if $BirimSayisi > 0 then
+    retrieve $BirimdekiCalisanlar from IK_Temel.Calisan
+      where [Aktif = true and IK_Temel.Calisan_Birim/IK_Temel.Birim/Icerik.Duyuru_Birim/Icerik.Duyuru = $Duyuru];
+    $BirimFiltreli = intersect $Hedef with $BirimdekiCalisanlar;
+    set $Hedef = $BirimFiltreli;
+  end if;
+  retrieve $Pozisyonlar from $Duyuru/Icerik.Duyuru_Pozisyon;
+  $PozisyonSayisi = count $Pozisyonlar;
+  if $PozisyonSayisi > 0 then
+    retrieve $PozisyondakiCalisanlar from IK_Temel.Calisan
+      where [Aktif = true and IK_Temel.Calisan_Pozisyon/IK_Temel.Pozisyon/Icerik.Duyuru_Pozisyon/Icerik.Duyuru = $Duyuru];
+    $PozisyonFiltreli = intersect $Hedef with $PozisyondakiCalisanlar;
+    set $Hedef = $PozisyonFiltreli;
+  end if;
+  if $Duyuru/HedefLokasyon != empty then
+    $LokasyonFiltreli = filter $Hedef where $currentObject/Lokasyon = $Duyuru/HedefLokasyon;
+    set $Hedef = $LokasyonFiltreli;
+  end if;
+  if $Duyuru/HedefYakaTipi != empty then
+    $YakaFiltreli = filter $Hedef where $currentObject/YakaTipi = $Duyuru/HedefYakaTipi;
+    set $Hedef = $YakaFiltreli;
+  end if;
+  return $Hedef;
+end;
+
+/**
+ * Hedefli bayragini ve hesaplanmis hedef kitleyi (Duyuru_Hedef) gunceller ve kaydeder. Hedefsiz duyuruda liste bos
+ * (gorunurluk herkese acik).
+ * @param $Duyuru Duyuru
+ */
+create or modify microflow "Icerik"."SUB_Duyuru_HedefleriYenile" (
+  $Duyuru: Icerik.Duyuru
+)
+folder 'Hesaplama'
+begin
+  $Hedefli = call microflow Icerik.SUB_Duyuru_HedefliMi(Duyuru = $Duyuru);
+  $Kitle = call microflow Icerik.SUB_Duyuru_HedefKitle(Duyuru = $Duyuru);
+  $Bos = create list of IK_Temel.Calisan;
+  if $Hedefli then
+    change $Duyuru (Hedefli = true, Icerik.Duyuru_Hedef = $Kitle);
+  else
+    change $Duyuru (Hedefli = false, Icerik.Duyuru_Hedef = $Bos);
+  end if;
+  commit $Duyuru with events refresh;
+end;
+
+/**
+ * Suresi dolmamis hedefli duyurularin hedef kitlesini yeniler (calisan birim / pozisyon / lokasyon / yaka / aktiflik
+ * degisince IK_Temel'den cagrilir).
+ */
+create or modify microflow "Icerik"."SUB_Duyuru_HedefliYenile" ()
+folder 'Hesaplama'
+begin
+  declare $Simdi DateTime = [%CurrentDateTime%];
+  retrieve $Duyurular from Icerik.Duyuru where [Hedefli = true() and (BitisTarihi = empty or BitisTarihi > $Simdi)];
+  loop $Duyuru in $Duyurular
+  begin
+    call microflow Icerik.SUB_Duyuru_HedefleriYenile(Duyuru = $Duyuru);
+  end loop;
+end;
+
+/**
+ * Suresi dolmamis tum duyurularin hedef bayragini ve kitlesini yeniler (uygulama baslangicinda; eski verilerin
+ * ilk hesabi ve kacirilmis calisan degisiklikleri icin).
+ */
+create or modify microflow "Icerik"."SUB_Duyuru_TumHedefleriYenile" ()
+folder 'Hesaplama'
+begin
+  declare $Simdi DateTime = [%CurrentDateTime%];
+  retrieve $Duyurular from Icerik.Duyuru where [BitisTarihi = empty or BitisTarihi > $Simdi];
+  loop $Duyuru in $Duyurular
+  begin
+    call microflow Icerik.SUB_Duyuru_HedefleriYenile(Duyuru = $Duyuru);
+  end loop;
+end;
+
+/**
+ * Duyuru kaydetme dogrulamasi: baslik ve icerik dolu, yayin tarihi dolu, bitis tarihi (varsa) yayin tarihinden sonra.
+ * @param $Duyuru Duyuru
+ * @returns true ise gecerli
+ */
+create or modify microflow "Icerik"."VAL_Duyuru_Kaydet" (
+  $Duyuru: Icerik.Duyuru
+)
+returns Boolean as $Gecerli
+folder 'Dogrulama'
+begin
+  declare $Gecerli Boolean = true;
+  if trim($Duyuru/Baslik) = '' then
+    set $Gecerli = false;
+    validation feedback $Duyuru/Baslik message 'Başlığı yazınız.';
+  end if;
+  if trim($Duyuru/Icerik) = '' then
+    set $Gecerli = false;
+    validation feedback $Duyuru/Icerik message 'Duyurunun içeriğini yazınız.';
+  end if;
+  if $Duyuru/YayinTarihi = empty then
+    set $Gecerli = false;
+    validation feedback $Duyuru/YayinTarihi message 'Yayın tarihini giriniz.';
+  elsif $Duyuru/BitisTarihi != empty and $Duyuru/BitisTarihi <= $Duyuru/YayinTarihi then
+    set $Gecerli = false;
+    validation feedback $Duyuru/BitisTarihi message 'Bitiş tarihi yayın tarihinden sonra olmalıdır.';
+  end if;
+  if $Duyuru/SonOkumaTarihi != empty then
+    if not($Duyuru/ZorunluOkuma) then
+      set $Gecerli = false;
+      validation feedback $Duyuru/SonOkumaTarihi message 'Son okuma tarihi yalnızca zorunlu okumada kullanılır.';
+    elsif $Duyuru/YayinTarihi != empty and $Duyuru/SonOkumaTarihi <= $Duyuru/YayinTarihi then
+      set $Gecerli = false;
+      validation feedback $Duyuru/SonOkumaTarihi message 'Son okuma tarihi yayın tarihinden sonra olmalıdır.';
+    end if;
+  end if;
+  return $Gecerli;
+end;
+
+-- ===================== Islemler (SUB_) =====================
+
+/**
+ * Yeni duyuru (kaydedilmez): yayin tarihi simdi, kategori Duyuru.
+ * @returns Yeni duyuru
+ */
+create or modify microflow "Icerik"."SUB_Duyuru_Yeni" ()
+returns Icerik.Duyuru as $Duyuru
+folder 'Islemler'
+begin
+  $Duyuru = create Icerik.Duyuru (Kategori = Icerik.DuyuruKategori.Duyuru, YayinTarihi = [%CurrentDateTime%], ZorunluOkuma = false);
+  return $Duyuru;
+end;
+
+/**
+ * Duyuruyu kaydeder. Zorunlu duyurunun icerigi son surumden farkliysa surum artar, eski okuma kayitlari gecersiz
+ * olur ve denetim kaydi yazilir. Ardindan hedef kitle yeniden hesaplanir.
+ * @param $Duyuru Dogrulanmis duyuru
+ * @returns true ise yeni surum olustu
+ */
+create or modify microflow "Icerik"."SUB_Duyuru_Kaydet" (
+  $Duyuru: Icerik.Duyuru
+)
+returns Boolean as $YeniSurum
+folder 'Islemler'
+begin
+  declare $OncekiMetin String = if $Duyuru/SurumIcerigi = empty then '' else $Duyuru/SurumIcerigi;
+  declare $YeniSurum Boolean = $Duyuru/ZorunluOkuma and $OncekiMetin != '' and $Duyuru/Icerik != $OncekiMetin;
+  if $YeniSurum then
+    retrieve $EskiKayitlar from Icerik.OkumaKaydi where [Icerik.OkumaKaydi_Duyuru = $Duyuru and Gecerli = true()];
+    loop $Eski in $EskiKayitlar
+    begin
+      change $Eski (Gecerli = false);
+    end loop;
+    commit $EskiKayitlar with events;
+    change $Duyuru (Surum = $Duyuru/Surum + 1, SurumTarihi = [%CurrentDateTime%]);
+  end if;
+  if $Duyuru/SurumTarihi = empty then
+    change $Duyuru (SurumTarihi = [%CurrentDateTime%]);
+  end if;
+  change $Duyuru (SurumIcerigi = $Duyuru/Icerik);
+  call microflow Icerik.SUB_Duyuru_HedefleriYenile(Duyuru = $Duyuru);
+  if $YeniSurum then
+    $NesneId = call java action Ortak.JA_NesneId(Nesne = $Duyuru) on error without rollback begin
+      log error node 'Ortak' 'Denetim kaydı için nesne kimliği alınamadı: {1}' with ({1} = $latestError/Message);
+      $DenetimKimliksiz = call microflow Ortak.SUB_Denetim_Kaydet(Islem = 'Duyuru yeni sürüm (yeniden onay)', Nesne = $Duyuru/Baslik + ' – sürüm ' + toString($Duyuru/Surum), NesneId = '');
+      return $YeniSurum;
+    end error;
+    $Denetim = call microflow Ortak.SUB_Denetim_Kaydet(Islem = 'Duyuru yeni sürüm (yeniden onay)', Nesne = $Duyuru/Baslik + ' – sürüm ' + toString($Duyuru/Surum), NesneId = $NesneId);
+  end if;
+  return $YeniSurum;
+end;
+
+/**
+ * Duyuruyu ve okuma kayitlarini (ilisk. cascade) siler.
+ * @param $Duyuru Duyuru
+ */
+create or modify microflow "Icerik"."SUB_Duyuru_Sil" (
+  $Duyuru: Icerik.Duyuru
+)
+folder 'Islemler'
+begin
+  delete $Duyuru refresh;
+end;
+
+/**
+ * Calisanin duyurunun guncel surumunu okudugunu kaydeder; gecerli kayit zaten varsa yenisini olusturmaz.
+ * @param $Duyuru Duyuru
+ * @param $Calisan Okuyan calisan
+ * @returns Okuma kaydi (mevcut ya da yeni)
+ */
+create or modify microflow "Icerik"."SUB_Duyuru_Okudum" (
+  $Duyuru: Icerik.Duyuru,
+  $Calisan: IK_Temel.Calisan
+)
+returns Icerik.OkumaKaydi
+folder 'Islemler'
+begin
+  $Mevcut = call microflow Icerik.SUB_Duyuru_OkumaKaydi(Duyuru = $Duyuru, Calisan = $Calisan);
+  if $Mevcut != empty then
+    return $Mevcut;
+  end if;
+  $Yeni = create Icerik.OkumaKaydi (
+    OkunmaTarihi = [%CurrentDateTime%],
+    Surum = $Duyuru/Surum,
+    Gecerli = true,
+    Icerik.OkumaKaydi_Duyuru = $Duyuru,
+    Icerik.OkumaKaydi_Calisan = $Calisan
+  ) commit refresh;
+  return $Yeni;
+end;
+
+-- ===================== Sayfa microflow'lari (DS_) =====================
+
+/**
+ * Duyuru_Detay: oturumdaki calisanin okuma durumu.
+ * @param $Duyuru Duyuru
+ * @returns Okuma bilgisi
+ */
+create or modify microflow "Icerik"."DS_Duyuru_OkumaBilgisi" (
+  $Duyuru: Icerik.Duyuru
+)
+returns Icerik.OkumaBilgisi as $Bilgi
+folder 'Sayfa'
+begin
+  $Ben = call microflow Ortak.SUB_OturumCalisani();
+  $Bilgi = create Icerik.OkumaBilgisi (Okundu = false);
+  if $Ben = empty then
+    return $Bilgi;
+  end if;
+  $Kayit = call microflow Icerik.SUB_Duyuru_OkumaKaydi(Duyuru = $Duyuru, Calisan = $Ben);
+  if $Kayit != empty then
+    change $Bilgi (Okundu = true, OkunmaTarihi = $Kayit/OkunmaTarihi);
+    return $Bilgi;
+  end if;
+  retrieve $EskiKayit from Icerik.OkumaKaydi
+    where [Icerik.OkumaKaydi_Duyuru = $Duyuru and Icerik.OkumaKaydi_Calisan = $Ben and Gecerli = false()]
+    first;
+  change $Bilgi (
+    EskiSurumOkundu = $EskiKayit != empty,
+    Gecikti = $Duyuru/ZorunluOkuma and $Duyuru/SonOkumaTarihi != empty and $Duyuru/SonOkumaTarihi < [%CurrentDateTime%]
+  );
+  return $Bilgi;
+end;
+
+/**
+ * Duyuru_OkumaDurumu: hedef kitle ve guncel surumun okuma kayitlari. Durum: okudu; son okuma tarihi gectiyse
+ * gecikti; onceki surumu okuduysa eski surum; degilse okumadi.
+ * @param $Duyuru Duyuru
+ * @returns Ozet (satirlar OkumaOzeti_Tum ve OkumaOzeti_Gorunen ile)
+ */
+create or modify microflow "Icerik"."DS_Duyuru_OkumaOzeti" (
+  $Duyuru: Icerik.Duyuru
+)
+returns Icerik.OkumaOzeti as $Ozet
+folder 'Sayfa'
+begin
+  $Hedef = call microflow Icerik.SUB_Duyuru_HedefKitle(Duyuru = $Duyuru);
+  retrieve $Kayitlar from Icerik.OkumaKaydi where [Icerik.OkumaKaydi_Duyuru = $Duyuru];
+  declare $SureGecti Boolean = $Duyuru/SonOkumaTarihi != empty and $Duyuru/SonOkumaTarihi < [%CurrentDateTime%];
+  $Satirlar = create list of Icerik.OkumaSatiri;
+  loop $Calisan in $Hedef
+  begin
+    $Kayit = find $Kayitlar where $currentObject/Icerik.OkumaKaydi_Calisan = $Calisan and $currentObject/Gecerli;
+    $EskiKayit = find $Kayitlar where $currentObject/Icerik.OkumaKaydi_Calisan = $Calisan and not($currentObject/Gecerli);
+    retrieve $Birim from $Calisan/IK_Temel.Calisan_Birim;
+    $Satir = create Icerik.OkumaSatiri (
+      SicilNo = $Calisan/SicilNo,
+      AdSoyad = $Calisan/Ad + ' ' + $Calisan/Soyad,
+      Birim = if $Birim != empty then $Birim/Ad else '',
+      Okundu = $Kayit != empty,
+      OkunmaTarihi = if $Kayit != empty then $Kayit/OkunmaTarihi else empty,
+      Durum = if $Kayit != empty then Icerik.OkumaDurumu.Okudu
+              else if $SureGecti then Icerik.OkumaDurumu.Gecikti
+              else if $EskiKayit != empty then Icerik.OkumaDurumu.EskiSurum
+              else Icerik.OkumaDurumu.Okumadi
+    );
+    add $Satir to $Satirlar;
+  end loop;
+  $Okuyanlar = filter $Satirlar where $currentObject/Okundu;
+  $Gecikenler = filter $Satirlar where $currentObject/Durum = Icerik.OkumaDurumu.Gecikti;
+  $HedefSayisi = count $Hedef;
+  $Okuyan = count $Okuyanlar;
+  $Geciken = count $Gecikenler;
+  declare $Oran Decimal = 0;
+  if $HedefSayisi > 0 then
+    set $Oran = round($Okuyan * 100 div $HedefSayisi, 0);
+  end if;
+  $Ozet = create Icerik.OkumaOzeti (
+    Hedef = $HedefSayisi,
+    Okuyan = $Okuyan,
+    Geciken = $Geciken,
+    Oran = $Oran,
+    Filtre = Icerik.OkumaFiltresi.Tumu,
+    Icerik.OkumaOzeti_Tum = $Satirlar,
+    Icerik.OkumaOzeti_Gorunen = $Satirlar
+  );
+  return $Ozet;
+end;
+
+/**
+ * Okuma durumu satir filtresi: tumu, okumayanlar (guncel surumu onaylamamis) ya da gecikenler.
+ * @param $Ozet Ozet
+ */
+create or modify microflow "Icerik"."SUB_Okuma_Filtrele" (
+  $Ozet: Icerik.OkumaOzeti
+)
+folder 'Sayfa'
+begin
+  retrieve $Tumu from $Ozet/Icerik.OkumaOzeti_Tum;
+  if $Ozet/Filtre = Icerik.OkumaFiltresi.Okumayan then
+    $Okumayanlar = filter $Tumu where not($currentObject/Okundu);
+    change $Ozet (Icerik.OkumaOzeti_Gorunen = $Okumayanlar) refresh;
+  elsif $Ozet/Filtre = Icerik.OkumaFiltresi.Geciken then
+    $Gecikenler = filter $Tumu where $currentObject/Durum = Icerik.OkumaDurumu.Gecikti;
+    change $Ozet (Icerik.OkumaOzeti_Gorunen = $Gecikenler) refresh;
+  else
+    change $Ozet (Icerik.OkumaOzeti_Gorunen = $Tumu) refresh;
+  end if;
+end;
+
+/**
+ * Filtre degisince (Duyuru_OkumaDurumu): SUB_Okuma_Filtrele.
+ * @param $Ozet Ozet
+ */
+create or modify microflow "Icerik"."ACT_Okuma_Filtrele" (
+  $Ozet: Icerik.OkumaOzeti
+)
+folder 'Sayfa'
+begin
+  call microflow Icerik.SUB_Okuma_Filtrele(Ozet = $Ozet);
+end;
+
+-- ===================== Sayfa butonlari (ACT_) ve sayfalar: calisan =====================
+
+/**
+ * Ekrandaki okuma bilgisini, yeni olusan okuma kaydina gore gunceller.
+ * @param $Bilgi Ekrandaki okuma bilgisi
+ * @param $Kayit Okuma kaydi
+ */
+create or modify microflow "Icerik"."SUB_Okuma_BilgiGuncelle" (
+  $Bilgi: Icerik.OkumaBilgisi,
+  $Kayit: Icerik.OkumaKaydi
+)
+folder 'Islemler'
+begin
+  change $Bilgi (Okundu = true, OkunmaTarihi = $Kayit/OkunmaTarihi, EskiSurumOkundu = false, Gecikti = false) refresh;
+end;
+
+/**
+ * "Okudum, anladim": oturumdaki calisan icin okuma kaydi (bir kez); ekrandaki okuma bilgisini gunceller.
+ * @param $Duyuru Duyuru
+ * @param $Bilgi Ekrandaki okuma bilgisi
+ */
+create or modify microflow "Icerik"."ACT_Duyuru_Okudum" (
+  $Duyuru: Icerik.Duyuru,
+  $Bilgi: Icerik.OkumaBilgisi
+)
+folder 'Islemler'
+begin
+  $Ben = call microflow Ortak.SUB_OturumCalisani();
+  if $Ben = empty then
+    show message 'Kullanıcınız bir çalışan kaydına bağlı değil.' type Error;
+    return;
+  end if;
+  $Kayit = call microflow Icerik.SUB_Duyuru_Okudum(Duyuru = $Duyuru, Calisan = $Ben);
+  call microflow Icerik.SUB_Okuma_BilgiGuncelle(Bilgi = $Bilgi, Kayit = $Kayit);
+end;
+
+/** Duyuru detayi: icerik ve zorunlu okumada "Okudum, anladim". */
+create or modify page "Icerik"."Duyuru_Detay" folder 'Sayfa' (
+  Title: 'Duyuru',
+  Layout: Atlas_Core.Atlas_Default,
+  Params: ( $Duyuru: Icerik.Duyuru )
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 8, TabletWidth: 12, PhoneWidth: 12) {
+        dataview dvDuyuru (DataSource: $Duyuru, Editable: Never, ReadOnlyStyle: Text) {
+          container ctnDuyuruBaslik (Class: 'pageheader') {
+            dynamictext txtDuyuruBaslik (Content: '{1}', ContentParams: ({1} = Baslik), RenderMode: H2, Class: 'pageheader-title')
+          }
+          container ctnDuyuruEtiket (DesignProperties: ('Spacing': ('margin-bottom': 'M'))) {
+            dynamictext txtDuyuruKategori (Content: '{1}', ContentParams: ({1} = Kategori), Class: 'badge label-info')
+            dynamictext txtDuyuruZorunlu (
+              Content: 'Zorunlu okuma',
+              Class: 'badge label-warning',
+              Visible: $currentObject/ZorunluOkuma,
+              DesignProperties: ('Spacing': ('margin-left': 'S'))
+            )
+            dynamictext txtDuyuruTarih (
+              Content: '{1}',
+              ContentParams: ({1} = YayinTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')),
+              Class: 'text-muted',
+              DesignProperties: ('Spacing': ('margin-left': 'S'))
+            )
+            dynamictext txtDuyuruSurum (
+              Content: 'Sürüm {1} · güncellendi {2}',
+              ContentParams: ({1} = toString($currentObject/Surum), {2} = SurumTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')),
+              Class: 'text-muted',
+              Visible: $currentObject/ZorunluOkuma and $currentObject/Surum > 1,
+              DesignProperties: ('Spacing': ('margin-left': 'S'))
+            )
+          }
+          dynamictext txtDuyuruSonTarih (
+            Content: 'Son okuma tarihi: {1}',
+            ContentParams: ({1} = SonOkumaTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy HH:mm')),
+            Class: 'text-muted',
+            Visible: $currentObject/ZorunluOkuma and $currentObject/SonOkumaTarihi != empty,
+            DesignProperties: ('Spacing': ('margin-bottom': 'S'))
+          )
+          textarea taDuyuruIcerik (Label: ' ', Attribute: Icerik, ShowLabel: false)
+        }
+        dataview dvOkuma (DataSource: microflow Icerik.DS_Duyuru_OkumaBilgisi(Duyuru = $Duyuru)) {
+          container ctnOkundu (Class: 'alert alert-success', Visible: $currentObject/Okundu, DesignProperties: ('Spacing': ('margin-top': 'M'))) {
+            dynamictext txtOkundu (Content: 'Okundu: {1}', ContentParams: ({1} = OkunmaTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy HH:mm')))
+          }
+          container ctnEskiSurum (Class: 'alert alert-info', Visible: $currentObject/EskiSurumOkundu and not($currentObject/Okundu), DesignProperties: ('Spacing': ('margin-top': 'M'))) {
+            dynamictext txtEskiSurum (Content: 'Bu duyuru siz onayladıktan sonra güncellendi. Lütfen yeni metni okuyup tekrar onaylayın.')
+          }
+          container ctnGecikti (Class: 'alert alert-danger', Visible: $currentObject/Gecikti and not($currentObject/Okundu), DesignProperties: ('Spacing': ('margin-top': 'M'))) {
+            dynamictext txtGecikti (Content: 'Son okuma tarihi geçti. Lütfen hemen okuyup onaylayın.')
+          }
+          actionbutton btnOkudum (
+            Caption: 'Okudum, anladım',
+            Action: call microflow Icerik.ACT_Duyuru_Okudum(Duyuru = $Duyuru, Bilgi = $currentObject),
+            ButtonStyle: Primary,
+            Icon: 'Atlas_Core.Atlas_Filled.checkmark',
+            Visible: $Duyuru/ZorunluOkuma and not($currentObject/Okundu),
+            DesignProperties: ('Spacing': ('margin-top': 'M'))
+          )
+        }
+      }
+    }
+  }
+};
+
+/** Calisanin duyurulari: okumasi gereken zorunlu duyurular + tum yayindaki duyurular. */
+create or modify page "Icerik"."Duyurular" folder 'Sayfa' (
+  Title: 'Duyurular',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'duyurular'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnDuyurularBaslik (Class: 'pageheader') {
+          dynamictext txtDuyurularBaslik (Content: 'Duyurular', RenderMode: H2, Class: 'pageheader-title')
+        }
+        listview lvOkunacak (
+          DataSource: database from Icerik.Duyuru where [ZorunluOkuma = true and not(Icerik.OkumaKaydi_Duyuru/Icerik.OkumaKaydi[Gecerli = true()]/Icerik.OkumaKaydi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]')] sort by YayinTarihi desc
+        ) {
+          container ctnOkunacakKart (
+            DynamicClasses: if $currentObject/SonOkumaTarihi != empty and $currentObject/SonOkumaTarihi < [%CurrentDateTime%] then 'alert alert-danger' else 'alert alert-warning',
+            OnClick: show page Icerik.Duyuru_Detay(Duyuru = $currentObject),
+            DesignProperties: ('Spacing': ('margin-bottom': 'S'))
+          ) {
+            dynamictext txtOkunacakBaslik (Content: 'Okumanız gereken: {1}', ContentParams: ({1} = Baslik), RenderMode: H5)
+            dynamictext txtOkunacakTarih (Content: '{1} · {2}', ContentParams: ({1} = Kategori, {2} = YayinTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+            dynamictext txtOkunacakSonTarih (
+              Content: ' · {1}: {2}',
+              ContentParams: ({1} = if $currentObject/SonOkumaTarihi < [%CurrentDateTime%] then 'Son okuma tarihi geçti' else 'Son okuma tarihi', {2} = SonOkumaTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy HH:mm')),
+              Visible: $currentObject/SonOkumaTarihi != empty
+            )
+          }
+        }
+        datagrid dgDuyurular (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from Icerik.Duyuru sort by YayinTarihi desc,
+          onClick: show page Icerik.Duyuru_Detay(Duyuru = $currentObject)
+        ) {
+          column (Attribute: Baslik, Caption: 'Başlık', ShowContentAs: customContent) {
+            dynamictext txtDuyuruSatirBaslik (Content: '{1}', ContentParams: ({1} = Baslik))
+            dynamictext txtDuyuruSatirZorunlu (
+              Content: 'Zorunlu',
+              Class: 'badge label-warning',
+              Visible: $currentObject/ZorunluOkuma,
+              DesignProperties: ('Spacing': ('margin-left': 'S'))
+            )
+            textfilter tfDuyuruBaslik
+          }
+          column (Attribute: Kategori, Caption: 'Kategori') {
+            dropdownfilter ddfDuyuruKategori
+          }
+          column (Attribute: YayinTarihi, Caption: 'Yayın', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = YayinTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+        }
+      }
+    }
+  }
+};
+
+-- ===================== IK: duyuru yonetimi =====================
+
+/**
+ * Kaydet (Duyuru_Duzenle): yalnizca IK; VAL_Duyuru_Kaydet.
+ * @param $Duyuru Duyuru
+ */
+create or modify microflow "Icerik"."ACT_Duyuru_Kaydet" (
+  $Duyuru: Icerik.Duyuru
+)
+folder 'Islemler'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($IKMi) then
+    show message 'Bu işlem için İK yetkisi gerekir.' type Error;
+    return;
+  end if;
+  $Gecerli = call microflow Icerik.VAL_Duyuru_Kaydet(Duyuru = $Duyuru);
+  if not($Gecerli) then
+    return;
+  end if;
+  $YeniSurum = call microflow Icerik.SUB_Duyuru_Kaydet(Duyuru = $Duyuru);
+  close page;
+  if $YeniSurum then
+    show message 'Duyuru kaydedildi. İçerik değiştiği için yeni sürüm oluştu; çalışanların yeniden onaylaması gerekiyor.' type Information;
+  else
+    show message 'Duyuru kaydedildi.' type Information;
+  end if;
+end;
+
+/** Duyuru ekle / duzenle (IK). */
+create or modify page "Icerik"."Duyuru_Duzenle" folder 'Sayfa/IK' (
+  Title: 'Duyuru',
+  Layout: Atlas_Core.Atlas_Default,
+  Params: ( $Duyuru: Icerik.Duyuru )
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 8, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnDuzenleBaslik (Class: 'pageheader') {
+          dynamictext txtDuzenleBaslik (Content: 'Duyuru', RenderMode: H2, Class: 'pageheader-title')
+        }
+        dataview dvDuzenle (DataSource: $Duyuru) {
+          textbox tbDuyuruBaslik (Label: 'Başlık', Attribute: Baslik)
+          combobox cbDuyuruKategori (Label: 'Kategori', Attribute: Kategori)
+          datepicker dpDuyuruYayin (Label: 'Yayın tarihi', Attribute: YayinTarihi, DateFormat: DateTime)
+          datepicker dpDuyuruBitis (Label: 'Bitiş tarihi (boş = süresiz)', Attribute: BitisTarihi, DateFormat: DateTime)
+          checkbox chkDuyuruZorunlu (Label: 'Zorunlu okuma (çalışan "Okudum" demeli)', Attribute: ZorunluOkuma)
+          datepicker dpDuyuruSonOkuma (
+            Label: 'Son okuma tarihi (boş = yok)',
+            Attribute: SonOkumaTarihi,
+            DateFormat: DateTime,
+            Visible: $currentObject/ZorunluOkuma
+          )
+          dynamictext txtDuyuruSurumNot (
+            Content: 'Sürüm {1}. Zorunlu duyurunun içeriğini değiştirirseniz yeni sürüm oluşur ve çalışanlar yeniden onaylar.',
+            ContentParams: ({1} = toString($currentObject/Surum)),
+            Class: 'text-muted',
+            Visible: $currentObject/ZorunluOkuma,
+            DesignProperties: ('Spacing': ('margin-bottom': 'M'))
+          )
+          dynamictext txtDuyuruHedefBaslik (Content: 'Hedef kitle (boş ölçüt kısıt koymaz; dolu ölçütlerin hepsine uyanlar görür)', RenderMode: H5)
+          combobox cbDuyuruBirim (
+            Label: 'Birimler',
+            Association: Duyuru_Birim,
+            DataSource: database IK_Temel.Birim,
+            CaptionAttribute: Ad
+          )
+          combobox cbDuyuruPozisyon (
+            Label: 'Pozisyonlar',
+            Association: Duyuru_Pozisyon,
+            DataSource: database IK_Temel.Pozisyon,
+            CaptionAttribute: Ad
+          )
+          combobox cbDuyuruLokasyon (Label: 'Lokasyon', Attribute: HedefLokasyon)
+          combobox cbDuyuruYaka (Label: 'Yaka tipi', Attribute: HedefYakaTipi)
+          textarea taDuyuruDuzenleIcerik (Label: 'İçerik', Attribute: Icerik, NumberOfLines: 12)
+          footer {
+            actionbutton btnDuyuruKaydet (
+              Caption: 'Kaydet',
+              Action: call microflow Icerik.ACT_Duyuru_Kaydet(Duyuru = $Duyuru),
+              ButtonStyle: Primary
+            )
+            actionbutton btnDuyuruVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Yeni duyuru: SUB_Duyuru_Yeni + Duyuru_Duzenle. */
+create or modify microflow "Icerik"."ACT_Duyuru_Yeni" ()
+folder 'Islemler'
+begin
+  $Duyuru = call microflow Icerik.SUB_Duyuru_Yeni();
+  show page Icerik.Duyuru_Duzenle (Duyuru = $Duyuru);
+end;
+
+/**
+ * Duyuru sil (IK, onayli): okuma kayitlari da silinir.
+ * @param $Duyuru Duyuru
+ */
+create or modify microflow "Icerik"."ACT_Duyuru_Sil" (
+  $Duyuru: Icerik.Duyuru
+)
+folder 'Islemler'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($IKMi) then
+    show message 'Bu işlem için İK yetkisi gerekir.' type Error;
+    return;
+  end if;
+  call microflow Icerik.SUB_Duyuru_Sil(Duyuru = $Duyuru);
+  show message 'Duyuru silindi.' type Information;
+end;
+
+/** Duyurunun okuma durumu (IK): hedef kitle, okuyanlar ve okumayanlar. */
+create or modify page "Icerik"."Duyuru_OkumaDurumu" folder 'Sayfa/IK' (
+  Title: 'Okuma durumu',
+  Layout: Atlas_Core.Atlas_Default,
+  Params: ( $Duyuru: Icerik.Duyuru )
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        dataview dvOkumaDuyuru (DataSource: $Duyuru, Editable: Never) {
+          container ctnOkumaBaslik (Class: 'pageheader') {
+            dynamictext txtOkumaBaslik (Content: 'Okuma durumu – {1}', ContentParams: ({1} = Baslik), RenderMode: H2, Class: 'pageheader-title')
+          }
+        }
+        dataview dvOkumaOzeti (DataSource: microflow Icerik.DS_Duyuru_OkumaOzeti(Duyuru = $Duyuru)) {
+          layoutgrid lgOkumaOzet {
+            row {
+              column (DesktopWidth: 3, TabletWidth: 3, PhoneWidth: 12) {
+                container ctnOkumaHedef (Class: 'card') {
+                  dynamictext txtOkumaHedefBaslik (Content: 'Hedef kitle', Class: 'text-muted')
+                  dynamictext txtOkumaHedef (Content: '{1} çalışan', ContentParams: ({1} = toString($currentObject/Hedef)), RenderMode: H3)
+                }
+              }
+              column (DesktopWidth: 3, TabletWidth: 3, PhoneWidth: 12) {
+                container ctnOkumaOkuyan (Class: 'card') {
+                  dynamictext txtOkumaOkuyanBaslik (Content: 'Okuyan', Class: 'text-muted')
+                  dynamictext txtOkumaOkuyan (Content: '{1}', ContentParams: ({1} = toString($currentObject/Okuyan)), RenderMode: H3, Class: 'text-success')
+                }
+              }
+              column (DesktopWidth: 3, TabletWidth: 3, PhoneWidth: 12) {
+                container ctnOkumaGeciken (Class: 'card') {
+                  dynamictext txtOkumaGecikenBaslik (Content: 'Geciken', Class: 'text-muted')
+                  dynamictext txtOkumaGeciken (
+                    Content: '{1}',
+                    ContentParams: ({1} = toString($currentObject/Geciken)),
+                    RenderMode: H3,
+                    DynamicClasses: if $currentObject/Geciken > 0 then 'text-danger' else ''
+                  )
+                }
+              }
+              column (DesktopWidth: 3, TabletWidth: 3, PhoneWidth: 12) {
+                container ctnOkumaOran (Class: 'card') {
+                  dynamictext txtOkumaOranBaslik (Content: 'Okunma oranı', Class: 'text-muted')
+                  dynamictext txtOkumaOran (Content: '%{1}', ContentParams: ({1} = Oran format (decimalPrecision: 0, groupDigits: false)), RenderMode: H3)
+                }
+              }
+            }
+          }
+          radiobuttons rbOkumaFiltre (
+            Label: 'Göster',
+            Attribute: Filtre,
+            OnChange: call microflow Icerik.ACT_Okuma_Filtrele(Ozet = $currentObject),
+            DesignProperties: ('Spacing': ('margin-top': 'M'))
+          )
+          datagrid dgOkumaSatirlari (
+            Pagination: loadMore,
+            LoadMoreButtonCaption: 'Daha fazla göster',
+            DataSource: $currentObject/Icerik.OkumaOzeti_Gorunen
+          ) {
+            column (Attribute: SicilNo, Caption: 'Sicil')
+            column (Attribute: AdSoyad, Caption: 'Ad soyad')
+            column (Attribute: Birim, Caption: 'Birim')
+            column (Attribute: Durum, Caption: 'Durum', ShowContentAs: customContent) {
+              dynamictext txtSatirOkundu (
+                Content: '{1}',
+                ContentParams: ({1} = Durum),
+                DynamicClasses: 'badge ' + (if $currentObject/Durum = Icerik.OkumaDurumu.Okudu then 'label-success'
+                  else if $currentObject/Durum = Icerik.OkumaDurumu.Gecikti then 'label-danger'
+                  else if $currentObject/Durum = Icerik.OkumaDurumu.EskiSurum then 'label-info' else 'label-secondary')
+              )
+            }
+            column (Caption: 'Okunma', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = OkunmaTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy HH:mm')))
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Duyuru yonetimi (IK): tum duyurular (yayinda olmayanlar dahil). */
+create or modify page "Icerik"."Duyuru_Overview" folder 'Sayfa/IK' (
+  Title: 'Duyuru yönetimi',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'duyuru-yonetimi'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnDuyuruYonetimBaslik (Class: 'pageheader') {
+          dynamictext txtDuyuruYonetimBaslik (Content: 'Duyuru yönetimi', RenderMode: H2, Class: 'pageheader-title')
+        }
+        datagrid dgDuyuruYonetim (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from Icerik.Duyuru sort by YayinTarihi desc,
+          onClick: show page Icerik.Duyuru_Duzenle(Duyuru = $currentObject)
+        ) {
+          controlbar {
+            actionbutton btnDuyuruYeni (
+              Caption: 'Yeni duyuru',
+              Action: call microflow Icerik.ACT_Duyuru_Yeni,
+              ButtonStyle: Primary,
+              Icon: 'Atlas_Core.Atlas_Filled.add',
+              DesignProperties: ('Spacing': ('margin-bottom': 'S'))
+            )
+          }
+          column (Attribute: Baslik, Caption: 'Başlık') {
+            textfilter tfYonetimBaslik
+          }
+          column (Attribute: Kategori, Caption: 'Kategori') {
+            dropdownfilter ddfYonetimKategori
+          }
+          column (Attribute: YayinTarihi, Caption: 'Yayın', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = YayinTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy HH:mm'))) {
+            datefilter dfYonetimYayin
+          }
+          column (Attribute: BitisTarihi, Caption: 'Bitiş', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = BitisTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy HH:mm')))
+          column (Attribute: ZorunluOkuma, Caption: 'Zorunlu') {
+            dropdownfilter ddfYonetimZorunlu
+          }
+          column (Attribute: SonOkumaTarihi, Caption: 'Son okuma', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = SonOkumaTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+          column (Attribute: Surum, Caption: 'Sürüm')
+          column (Attribute: Hedefli, Caption: 'Hedefli') {
+            dropdownfilter ddfYonetimHedefli
+          }
+          column (Attribute: Baslik, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+            linkbutton lbDuyuruOkuma (Caption: 'Okuma durumu', Action: show page Icerik.Duyuru_OkumaDurumu(Duyuru = $currentObject))
+            linkbutton lbDuyuruDuzenle (
+              Action: show page Icerik.Duyuru_Duzenle(Duyuru = $currentObject),
+              Icon: 'Atlas_Core.Atlas_Filled.pencil',
+              DesignProperties: ('Spacing': ('margin-left': 'M'))
+            )
+            linkbutton lbDuyuruSil (
+              Action: call microflow Icerik.ACT_Duyuru_Sil(Duyuru = $currentObject) with (
+                Confirmation: 'Bu duyuruyu ve okuma kayıtlarını silmek istiyor musunuz?', ProceedCaption: 'Sil', CancelCaption: 'Vazgeç'),
+              Icon: 'Atlas_Core.Atlas_Filled.trash-can',
+              DesignProperties: ('Spacing': ('margin-left': 'M'))
+            )
+          }
+        }
+      }
+    }
+  }
+};
+
+-- ===================== Erisimler =====================
+grant execute on microflow Icerik.DS_Duyuru_OkumaBilgisi to Icerik.Calisan;
+grant execute on microflow Icerik.ACT_Duyuru_Okudum to Icerik.Calisan;
+grant execute on microflow Icerik.DS_Duyuru_OkumaOzeti to Icerik.IKUzmani;
+grant execute on microflow Icerik.ACT_Okuma_Filtrele to Icerik.IKUzmani;
+grant execute on microflow Icerik.ACT_Duyuru_Yeni to Icerik.IKUzmani;
+grant execute on microflow Icerik.ACT_Duyuru_Kaydet to Icerik.IKUzmani;
+grant execute on microflow Icerik.ACT_Duyuru_Sil to Icerik.IKUzmani;
+
+grant view on page Icerik.Duyurular to Icerik.Calisan;
+grant view on page Icerik.Duyuru_Detay to Icerik.Calisan, Icerik.IKUzmani;
+grant view on page Icerik.Duyuru_Overview to Icerik.IKUzmani;
+grant view on page Icerik.Duyuru_Duzenle to Icerik.IKUzmani;
+grant view on page Icerik.Duyuru_OkumaDurumu to Icerik.IKUzmani;

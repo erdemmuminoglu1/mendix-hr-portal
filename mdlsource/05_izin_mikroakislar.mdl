@@ -1,0 +1,764 @@
+mdl 1;
+-- Izin modulu is kurallari (hesaplama + talep yasam dongusu microflow'lari).
+-- Sayfa acan microflow'lar (ACT_Izin_Yeni, DS_*) 06_izin_sayfalar.mdl icindedir (sayfalar orada tanimlanir).
+--
+-- Tarihler: IzinTalebi.Baslangic/Bitis ve ResmiTatil.Tarih "not localized" (UTC gece yarisi) saklanir;
+-- bu yuzden tum gun hesaplari *UTC fonksiyonlariyla yapilir.
+
+-- ===================== Yardimcilar =====================
+
+/**
+ * Oturumdaki kullanicinin bagli oldugu Calisan kaydini dondurur (Calisan_Account).
+ * @returns Calisan; kullanici bir calisana bagli degilse empty
+ */
+create or modify microflow "Izin"."SUB_Izin_OturumCalisani" ()
+returns IK_Temel.Calisan as $Calisan
+folder 'Hesaplama'
+begin
+  retrieve $Calisan from IK_Temel.Calisan
+    where [IK_Temel.Calisan_Account = '[%CurrentUser%]']
+    first;
+  return $Calisan;
+end;
+
+/**
+ * Kullanicinin yerel takvimine gore bugunun tarihi, UTC gece yarisi olarak
+ * (izin tarihleriyle ayni bicimde karsilastirilabilsin diye).
+ * @returns Bugun 00:00 UTC
+ */
+create or modify microflow "Izin"."SUB_Izin_Bugun" ()
+returns DateTime
+folder 'Hesaplama'
+begin
+  return parseDateTimeUTC(formatDateTime([%CurrentDateTime%], 'yyyy-MM-dd'), 'yyyy-MM-dd');
+end;
+
+/**
+ * Iki tarih arasindaki tamamlanmis yil sayisi (kidem ve yas icin).
+ * @param $Baslangic Baslangic tarihi (ise giris / dogum)
+ * @param $Bitis Referans tarihi
+ * @returns Tamamlanmis yil; Bitis Baslangic'tan onceyse negatif olabilir
+ */
+create or modify microflow "Izin"."SUB_Izin_TamYil" (
+  $Baslangic: DateTime,
+  $Bitis: DateTime
+)
+returns Integer as $Yil
+folder 'Hesaplama'
+begin
+  declare $Yil Integer = parseInteger(formatDateTimeUTC($Bitis, 'yyyy')) - parseInteger(formatDateTimeUTC($Baslangic, 'yyyy'));
+  if addYearsUTC($Baslangic, $Yil) > $Bitis then
+    set $Yil = $Yil - 1;
+  end if;
+  return $Yil;
+end;
+
+/**
+ * Izin talebinin is gunu sayisi: Baslangic-Bitis arasi (iki uc dahil) gunlerden Cumartesi, Pazar ve
+ * resmi tatiller sayilmaz; YarimGun=true olan resmi tatil (arife) 0,5 sayilir. Talep tek gunse ve
+ * YarimGun=true ise sonuc 0,5'tir (o gun is gunu degilse 0).
+ * @param $IzinTalebi Hesaplanacak talep (kaydedilmis olmasi gerekmez)
+ * @returns Is gunu sayisi; tarihler eksik ya da ters ise 0
+ */
+create or modify microflow "Izin"."SUB_Izin_GunHesapla" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+returns Decimal as $Toplam
+folder 'Hesaplama'
+begin
+  declare $Toplam Decimal = 0;
+  if $IzinTalebi/Baslangic = empty or $IzinTalebi/Bitis = empty then
+    return 0;
+  end if;
+  declare $Baslangic DateTime = parseDateTimeUTC(formatDateTimeUTC($IzinTalebi/Baslangic, 'yyyy-MM-dd'), 'yyyy-MM-dd');
+  declare $Bitis DateTime = parseDateTimeUTC(formatDateTimeUTC($IzinTalebi/Bitis, 'yyyy-MM-dd'), 'yyyy-MM-dd');
+  if $Bitis < $Baslangic then
+    return 0;
+  end if;
+  declare $BitisSonrasi DateTime = addDaysUTC($Bitis, 1);
+  retrieve $Tatiller from Izin.ResmiTatil
+    where [Tarih >= $Baslangic and Tarih < $BitisSonrasi];
+  declare $Gun DateTime = $Baslangic;
+  declare $HaftaGunu String = '';
+  declare $GunMetni String = '';
+  while $Gun <= $Bitis
+  begin
+    -- 'u' = haftanin gunu (1 Pazartesi ... 7 Pazar)
+    set $HaftaGunu = formatDateTimeUTC($Gun, 'u');
+    set $GunMetni = formatDateTimeUTC($Gun, 'yyyy-MM-dd');
+    if $HaftaGunu != '6' and $HaftaGunu != '7' then
+      $Tatil = find $Tatiller where formatDateTimeUTC($currentObject/Tarih, 'yyyy-MM-dd') = $GunMetni;
+      if $Tatil = empty then
+        set $Toplam = $Toplam + 1;
+      elsif $Tatil/YarimGun then
+        set $Toplam = $Toplam + 0.5;
+      end if;
+    end if;
+    set $Gun = addDaysUTC($Gun, 1);
+  end while;
+  if $IzinTalebi/YarimGun and $Baslangic = $Bitis and $Toplam > 0 then
+    set $Toplam = 0.5;
+  end if;
+  return $Toplam;
+end;
+
+/**
+ * Yillik ucretli izin hakki (Is Kanunu md. 53 kurgusu):
+ * kidem 1 yildan azsa 0; 1-5 yil 14, 5-15 yil 20, 15 yil ve ustu 26 gun.
+ * Hak varsa ve calisan 18 yas ve alti ya da 50 yas ve ustu ise en az 20 gun.
+ * @param $IseGirisTarihi Ise giris tarihi
+ * @param $DogumTarihi Dogum tarihi (bos olabilir)
+ * @param $ReferansTarih Kidem ve yasin hesaplandigi tarih
+ * @returns Hak edilen gun
+ */
+create or modify microflow "Izin"."SUB_Izin_HakEdilen" (
+  $IseGirisTarihi: DateTime,
+  $DogumTarihi: DateTime,
+  $ReferansTarih: DateTime
+)
+returns Decimal as $Hak
+folder 'Hesaplama'
+begin
+  if $IseGirisTarihi = empty or $ReferansTarih = empty then
+    return 0;
+  end if;
+  $Kidem = call microflow Izin.SUB_Izin_TamYil(Baslangic = $IseGirisTarihi, Bitis = $ReferansTarih);
+  if $Kidem < 1 then
+    return 0;
+  end if;
+  declare $Hak Decimal = 14;
+  if $Kidem >= 15 then
+    set $Hak = 26;
+  elsif $Kidem >= 5 then
+    set $Hak = 20;
+  end if;
+  if $DogumTarihi != empty then
+    $Yas = call microflow Izin.SUB_Izin_TamYil(Baslangic = $DogumTarihi, Bitis = $ReferansTarih);
+    if ($Yas <= 18 or $Yas >= 50) and $Hak < 20 then
+      set $Hak = 20;
+    end if;
+  end if;
+  return $Hak;
+end;
+
+/**
+ * Calisanin verilen yildaki izin bakiyesini olusturur (yoksa) ve gunceller.
+ * HakEdilen: SUB_Izin_HakEdilen; referans tarih gecmis yillar icin 31 Aralik, bu yil icin bugun,
+ * gelecek yillar icin 1 Ocak. Kullanilan: o yil baslayan, Onaylandi durumundaki yillik izin
+ * taleplerinin GunSayisi toplami. Devreden'e dokunulmaz (IK girer).
+ * Kalan = HakEdilen + Devreden - Kullanilan (gosterimde hesaplanir).
+ * @param $Calisan Calisan
+ * @param $Yil Yil
+ * @returns Guncel ve kaydedilmis bakiye
+ */
+create or modify microflow "Izin"."SUB_Bakiye_Hesapla" (
+  $Calisan: IK_Temel.Calisan,
+  $Yil: Integer
+)
+returns Izin.IzinBakiyesi as $Bakiye
+folder 'Hesaplama'
+begin
+  retrieve $Mevcut from Izin.IzinBakiyesi
+    where [Izin.IzinBakiyesi_Calisan = $Calisan and Yil = $Yil]
+    first;
+  if $Mevcut = empty then
+    $YeniBakiye = create Izin.IzinBakiyesi (
+      Yil = $Yil,
+      HakEdilen = 0,
+      Kullanilan = 0,
+      Devreden = 0,
+      Izin.IzinBakiyesi_Calisan = $Calisan
+    ) commit;
+  end if;
+  retrieve $Bakiye from Izin.IzinBakiyesi
+    where [Izin.IzinBakiyesi_Calisan = $Calisan and Yil = $Yil]
+    first;
+
+  declare $YilBasi DateTime = addYearsUTC(dateTimeUTC(2000, 1, 1), $Yil - 2000);
+  declare $SonrakiYilBasi DateTime = addYearsUTC($YilBasi, 1);
+  declare $YilSonu DateTime = addDaysUTC($SonrakiYilBasi, -1);
+  $Bugun = call microflow Izin.SUB_Izin_Bugun();
+  declare $Referans DateTime = $Bugun;
+  if $YilSonu < $Bugun then
+    set $Referans = $YilSonu;
+  elsif $YilBasi > $Bugun then
+    set $Referans = $YilBasi;
+  end if;
+  $HakEdilen = call microflow Izin.SUB_Izin_HakEdilen(IseGirisTarihi = $Calisan/IseGirisTarihi, DogumTarihi = $Calisan/DogumTarihi, ReferansTarih = $Referans);
+
+  retrieve $Onaylananlar from Izin.IzinTalebi
+    where [Izin.IzinTalebi_Calisan = $Calisan
+      and Durum = 'Onaylandi'
+      and Izin.IzinTalebi_IzinTuru/Izin.IzinTuru/YillikIzinMi = true
+      and Baslangic >= $YilBasi
+      and Baslangic < $SonrakiYilBasi];
+  $Kullanilan = sum $Onaylananlar by GunSayisi;
+
+  change $Bakiye (HakEdilen = $HakEdilen, Kullanilan = $Kullanilan) commit;
+  return $Bakiye;
+end;
+
+/**
+ * Talep icin IK ikinci onayi gerekiyor mu: izin turu IKOnayiGerekli ya da yillik izin ve 10 gunden fazla.
+ * @param $IzinTalebi Talep (GunSayisi hesaplanmis olmali)
+ * @returns true ise IK onayi gerekir
+ */
+create or modify microflow "Izin"."SUB_Izin_IKOnayiGerekli" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+returns Boolean
+folder 'Hesaplama'
+begin
+  retrieve $Tur from $IzinTalebi/Izin.IzinTalebi_IzinTuru;
+  if $Tur = empty then
+    return false;
+  end if;
+  return $Tur/IKOnayiGerekli or ($Tur/YillikIzinMi and $IzinTalebi/GunSayisi > 10);
+end;
+
+/**
+ * Oturumdaki kullanici talebin sahibi mi.
+ * @param $IzinTalebi Talep
+ * @returns true ise talep oturumdaki kullanicinin calisan kaydina ait
+ */
+create or modify microflow "Izin"."SUB_Izin_SahibiMi" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+returns Boolean
+folder 'Hesaplama'
+begin
+  $Ben = call microflow Izin.SUB_Izin_OturumCalisani();
+  if $Ben = empty then
+    return false;
+  end if;
+  retrieve $Sahip from $IzinTalebi/Izin.IzinTalebi_Calisan;
+  return $Sahip != empty and $Sahip = $Ben;
+end;
+
+/**
+ * Oturumdaki kullanici talep sahibinin yoneticisi mi.
+ * @param $IzinTalebi Talep
+ * @returns true ise oturumdaki kullanicinin calisan kaydi, talep sahibinin Calisan_Yonetici'si
+ */
+create or modify microflow "Izin"."SUB_Izin_YoneticisiMi" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+returns Boolean
+folder 'Hesaplama'
+begin
+  $Ben = call microflow Izin.SUB_Izin_OturumCalisani();
+  if $Ben = empty then
+    return false;
+  end if;
+  retrieve $Sahip from $IzinTalebi/Izin.IzinTalebi_Calisan;
+  if $Sahip = empty then
+    return false;
+  end if;
+  retrieve $SahibinYoneticisi from $Sahip/IK_Temel.Calisan_Yonetici;
+  return $SahibinYoneticisi != empty and $SahibinYoneticisi = $Ben;
+end;
+
+/**
+ * Oturumdaki kullanici IK user role'une sahip mi.
+ * @returns true ise kullanicinin IK rolu var
+ */
+create or modify microflow "Izin"."SUB_Izin_IKMi" ()
+returns Boolean
+folder 'Hesaplama'
+begin
+  retrieve $IKRolu from System.UserRole
+    where [Name = 'IK' and System.UserRoles = '[%CurrentUser%]']
+    first;
+  return $IKRolu != empty;
+end;
+
+-- ===================== Talep islemleri: dogrulama (VAL_) =====================
+
+/**
+ * Gonderim dogrulamasi 1: izin turu ve tarihler dolu, bitis >= baslangic, baslangic bugunden once degil
+ * (izin turu GecmisTarihliOlabilir ise - raporlu izin - haric). Hatalar alan bazinda gosterilir.
+ * @param $IzinTalebi Talep
+ * @returns true ise gecerli
+ */
+create or modify microflow "Izin"."VAL_Izin_Alanlar" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+returns Boolean as $Gecerli
+folder 'Dogrulama'
+begin
+  declare $Gecerli Boolean = true;
+  retrieve $Tur from $IzinTalebi/Izin.IzinTalebi_IzinTuru;
+  if $Tur = empty then
+    set $Gecerli = false;
+    validation feedback $IzinTalebi/Izin.IzinTalebi_IzinTuru message 'İzin türünü seçiniz.';
+  end if;
+  if $IzinTalebi/Baslangic = empty then
+    set $Gecerli = false;
+    validation feedback $IzinTalebi/Baslangic message 'Başlangıç tarihini giriniz.';
+  end if;
+  if $IzinTalebi/Bitis = empty then
+    set $Gecerli = false;
+    validation feedback $IzinTalebi/Bitis message 'Bitiş tarihini giriniz.';
+  end if;
+  if not($Gecerli) then
+    return false;
+  end if;
+  if $IzinTalebi/Bitis < $IzinTalebi/Baslangic then
+    set $Gecerli = false;
+    validation feedback $IzinTalebi/Bitis message 'Bitiş tarihi başlangıç tarihinden önce olamaz.';
+  end if;
+  $Bugun = call microflow Izin.SUB_Izin_Bugun();
+  if not($Tur/GecmisTarihliOlabilir) and $IzinTalebi/Baslangic < $Bugun then
+    set $Gecerli = false;
+    validation feedback $IzinTalebi/Baslangic message 'Başlangıç tarihi bugünden önce olamaz.';
+  end if;
+  return $Gecerli;
+end;
+
+/**
+ * Gonderim dogrulamasi 2: ayni calisanin Bekliyor / YoneticiOnayladi / Onaylandi durumundaki
+ * baska bir talebiyle tarih cakismasi olmamali.
+ * @param $IzinTalebi Talep (tarihleri dolu)
+ * @returns true ise cakisma yok
+ */
+create or modify microflow "Izin"."VAL_Izin_Cakisma" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+returns Boolean
+folder 'Dogrulama'
+begin
+  retrieve $Calisan from $IzinTalebi/Izin.IzinTalebi_Calisan;
+  declare $Baslangic DateTime = $IzinTalebi/Baslangic;
+  declare $Bitis DateTime = $IzinTalebi/Bitis;
+  retrieve $Cakisan from Izin.IzinTalebi
+    where [Izin.IzinTalebi_Calisan = $Calisan
+      and id != $IzinTalebi
+      and (Durum = 'Bekliyor' or Durum = 'YoneticiOnayladi' or Durum = 'Onaylandi')
+      and Baslangic <= $Bitis
+      and Bitis >= $Baslangic]
+    first;
+  if $Cakisan != empty then
+    validation feedback $IzinTalebi/Baslangic message 'Bu tarihlerle çakışan bir izin talebiniz var ({1} – {2}, {3}).'
+      with ({1} = formatDateTimeUTC($Cakisan/Baslangic, 'dd.MM.yyyy'), {2} = formatDateTimeUTC($Cakisan/Bitis, 'dd.MM.yyyy'), {3} = getCaption($Cakisan/Durum));
+    return false;
+  end if;
+  return true;
+end;
+
+/**
+ * Calisanin verilen yilda kullanabilecegi yillik izin: HakEdilen + Devreden - Kullanilan - onay bekleyen
+ * (Bekliyor / YoneticiOnayladi) yillik izin talepleri. Bakiye once SUB_Bakiye_Hesapla ile guncellenir.
+ * @param $Calisan Calisan
+ * @param $Yil Yil
+ * @param $HaricTalep Hesaba katilmayacak talep (gonderilmekte olan talep; bos olabilir)
+ * @returns Kullanilabilir gun
+ */
+create or modify microflow "Izin"."SUB_Izin_KullanilabilirYillik" (
+  $Calisan: IK_Temel.Calisan,
+  $Yil: Integer,
+  $HaricTalep: Izin.IzinTalebi
+)
+returns Decimal
+folder 'Hesaplama'
+begin
+  $Bakiye = call microflow Izin.SUB_Bakiye_Hesapla(Calisan = $Calisan, Yil = $Yil);
+  declare $YilBasi DateTime = addYearsUTC(dateTimeUTC(2000, 1, 1), $Yil - 2000);
+  declare $SonrakiYilBasi DateTime = addYearsUTC($YilBasi, 1);
+  retrieve $Bekleyenler from Izin.IzinTalebi
+    where [Izin.IzinTalebi_Calisan = $Calisan
+      and id != $HaricTalep
+      and (Durum = 'Bekliyor' or Durum = 'YoneticiOnayladi')
+      and Izin.IzinTalebi_IzinTuru/Izin.IzinTuru/YillikIzinMi = true
+      and Baslangic >= $YilBasi
+      and Baslangic < $SonrakiYilBasi];
+  $BekleyenGun = sum $Bekleyenler by GunSayisi;
+  return $Bakiye/HakEdilen + $Bakiye/Devreden - $Bakiye/Kullanilan - $BekleyenGun;
+end;
+
+/**
+ * Gonderim dogrulamasi 3: en az bir is gunu; IzinTuru.MaksGun (0 = sinirsiz) asilmiyor;
+ * yillik izinde kullanilabilir bakiye (onay bekleyenler dusulerek) yeterli.
+ * @param $IzinTalebi Talep (izin turu ve tarihleri dolu)
+ * @param $GunSayisi SUB_Izin_GunHesapla sonucu
+ * @returns true ise gecerli
+ */
+create or modify microflow "Izin"."VAL_Izin_GunVeBakiye" (
+  $IzinTalebi: Izin.IzinTalebi,
+  $GunSayisi: Decimal
+)
+returns Boolean
+folder 'Dogrulama'
+begin
+  if $GunSayisi <= 0 then
+    validation feedback $IzinTalebi/Bitis message 'Seçilen tarihler arasında iş günü yok.';
+    return false;
+  end if;
+  retrieve $Tur from $IzinTalebi/Izin.IzinTalebi_IzinTuru;
+  if $Tur/MaksGun != empty and $Tur/MaksGun > 0 and $GunSayisi > $Tur/MaksGun then
+    validation feedback $IzinTalebi/Bitis message '{1} için en fazla {2} gün talep edilebilir (bu talep {3} gün).'
+      with ({1} = $Tur/Ad, {2} = toString($Tur/MaksGun), {3} = formatDecimal($GunSayisi, '#,##0.#'));
+    return false;
+  end if;
+  if not($Tur/YillikIzinMi) then
+    return true;
+  end if;
+  retrieve $Calisan from $IzinTalebi/Izin.IzinTalebi_Calisan;
+  $Kalan = call microflow Izin.SUB_Izin_KullanilabilirYillik(Calisan = $Calisan, Yil = parseInteger(formatDateTimeUTC($IzinTalebi/Baslangic, 'yyyy')), HaricTalep = $IzinTalebi);
+  if $GunSayisi > $Kalan then
+    validation feedback $IzinTalebi/Bitis message 'Yıllık izin bakiyeniz yetersiz: kullanılabilir {1} gün (onay bekleyenler düşüldü), talep {2} gün.'
+      with ({1} = formatDecimal($Kalan, '#,##0.#'), {2} = formatDecimal($GunSayisi, '#,##0.#'));
+    return false;
+  end if;
+  return true;
+end;
+
+/**
+ * Gonderim dogrulamasinin tamami (VAL_Izin_Alanlar, VAL_Izin_Cakisma, VAL_Izin_GunVeBakiye sirasiyla).
+ * @param $IzinTalebi Talep
+ * @returns true ise talep gonderilebilir
+ */
+create or modify microflow "Izin"."VAL_Izin_Gonder" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+returns Boolean
+folder 'Dogrulama'
+begin
+  $AlanlarGecerli = call microflow Izin.VAL_Izin_Alanlar(IzinTalebi = $IzinTalebi);
+  if not($AlanlarGecerli) then
+    return false;
+  end if;
+  $CakismaYok = call microflow Izin.VAL_Izin_Cakisma(IzinTalebi = $IzinTalebi);
+  if not($CakismaYok) then
+    return false;
+  end if;
+  $GunSayisi = call microflow Izin.SUB_Izin_GunHesapla(IzinTalebi = $IzinTalebi);
+  $GunGecerli = call microflow Izin.VAL_Izin_GunVeBakiye(IzinTalebi = $IzinTalebi, GunSayisi = $GunSayisi);
+  return $GunGecerli;
+end;
+
+/**
+ * Ret dogrulamasi: ret gerekcesi zorunlu.
+ * @param $IzinTalebi Talep
+ * @returns true ise gerekce yazilmis
+ */
+create or modify microflow "Izin"."VAL_Izin_Reddet" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+returns Boolean
+folder 'Dogrulama'
+begin
+  if trim($IzinTalebi/RetGerekcesi) = '' then
+    validation feedback $IzinTalebi/RetGerekcesi message 'Ret gerekçesini yazınız.';
+    return false;
+  end if;
+  return true;
+end;
+
+-- ===================== Talep islemleri: durum degisiklikleri (SUB_) =====================
+
+/**
+ * Taslagi kaydeder; tarihler girilmisse GunSayisi bilgi amacli hesaplanir.
+ * @param $IzinTalebi Taslak talep
+ */
+create or modify microflow "Izin"."SUB_Izin_TaslakKaydet" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+folder 'Islemler'
+begin
+  $GunSayisi = call microflow Izin.SUB_Izin_GunHesapla(IzinTalebi = $IzinTalebi);
+  change $IzinTalebi (GunSayisi = $GunSayisi) commit;
+end;
+
+/**
+ * Dogrulanmis talebi onaya gonderir: GunSayisi, TalepTarihi = simdi; Durum = Bekliyor,
+ * calisanin yoneticisi yoksa YoneticiOnayladi (dogrudan IK onayina duser).
+ * @param $IzinTalebi Dogrulanmis talep
+ * @returns true ise yonetici onayina, false ise dogrudan IK onayina gitti
+ */
+create or modify microflow "Izin"."SUB_Izin_Gonder" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+returns Boolean
+folder 'Islemler'
+begin
+  $GunSayisi = call microflow Izin.SUB_Izin_GunHesapla(IzinTalebi = $IzinTalebi);
+  retrieve $Calisan from $IzinTalebi/Izin.IzinTalebi_Calisan;
+  retrieve $Yonetici from $Calisan/IK_Temel.Calisan_Yonetici;
+  if $Yonetici = empty then
+    change $IzinTalebi (GunSayisi = $GunSayisi, TalepTarihi = [%CurrentDateTime%], Durum = Ortak.TalepDurumu.YoneticiOnayladi) commit;
+    return false;
+  end if;
+  change $IzinTalebi (GunSayisi = $GunSayisi, TalepTarihi = [%CurrentDateTime%], Durum = Ortak.TalepDurumu.Bekliyor) commit;
+  return true;
+end;
+
+/**
+ * Denetim kaydi: Izin.IzinTalebi uzerindeki islemi SUB_Denetim_Kaydet ile yazar (NesneId = Mendix id).
+ * Kimlik alinamazsa (beklenmez) hata loglanir ve kayit NesneId'siz yazilir.
+ * @param $IzinTalebi Islem yapilan nesne
+ * @param $Islem Islem adi
+ */
+create or modify microflow "Izin"."SUB_Izin_Denetle" (
+  $IzinTalebi: Izin.IzinTalebi,
+  $Islem: String
+)
+folder 'Denetim'
+begin
+  retrieve $Sahip from $IzinTalebi/Izin.IzinTalebi_Calisan;
+  $NesneId = call java action Ortak.JA_NesneId(Nesne = $IzinTalebi) on error without rollback begin
+    log error node 'Ortak' 'Denetim kaydı için nesne kimliği alınamadı: {1}' with ({1} = $latestError/Message);
+    $DenetimKimliksiz = call microflow Ortak.SUB_Denetim_Kaydet(Islem = $Islem, Nesne = 'İzin talebi ' + $Sahip/SicilNo + ' ' + formatDateTimeUTC($IzinTalebi/Baslangic, 'dd.MM.yyyy') + '–' + formatDateTimeUTC($IzinTalebi/Bitis, 'dd.MM.yyyy'), NesneId = '');
+    return;
+  end error;
+  $Denetim = call microflow Ortak.SUB_Denetim_Kaydet(Islem = $Islem, Nesne = 'İzin talebi ' + $Sahip/SicilNo + ' ' + formatDateTimeUTC($IzinTalebi/Baslangic, 'dd.MM.yyyy') + '–' + formatDateTimeUTC($IzinTalebi/Bitis, 'dd.MM.yyyy'), NesneId = $NesneId);
+end;
+
+/**
+ * Faz 2 P3: karar oncesi onay bilgilerini yazar (commit etmez). Bekliyor durumundan onay yonetici onayidir
+ * (YoneticiOnaylayan, YoneticiOnayTarihi); Onaylandi'da OnayTarihi yazilir (yonetici son onaylayansa iki tarih
+ * aynidir). Ret icin bir sey yazmaz.
+ * @param $IzinTalebi Talep (Durum henuz eski)
+ * @param $YeniDurum Verilecek karar
+ * @param $KarariVeren Karari veren calisan
+ */
+create or modify microflow "Izin"."SUB_Izin_OnayBilgisiYaz" (
+  $IzinTalebi: Izin.IzinTalebi,
+  $YeniDurum: enum Ortak.TalepDurumu,
+  $KarariVeren: IK_Temel.Calisan
+)
+folder 'Islemler'
+begin
+  declare $Simdi DateTime = [%CurrentDateTime%];
+  if $IzinTalebi/Durum = Ortak.TalepDurumu.Bekliyor and ($YeniDurum = Ortak.TalepDurumu.YoneticiOnayladi or $YeniDurum = Ortak.TalepDurumu.Onaylandi) then
+    change $IzinTalebi (Izin.IzinTalebi_YoneticiOnaylayan = $KarariVeren, YoneticiOnayTarihi = $Simdi);
+  end if;
+  if $YeniDurum = Ortak.TalepDurumu.Onaylandi then
+    change $IzinTalebi (OnayTarihi = $Simdi);
+  end if;
+end;
+
+/**
+ * Onay / ret karari: Durum = YeniDurum, Onaylayan = oturumdaki calisan (karari veren); onay bilgileri
+ * SUB_Izin_OnayBilgisiYaz ile yazilir.
+ * YeniDurum Onaylandi ise talep sahibinin o yilki bakiyesi guncellenir.
+ * @param $IzinTalebi Talep
+ * @param $YeniDurum YoneticiOnayladi, Onaylandi veya Reddedildi
+ */
+create or modify microflow "Izin"."SUB_Izin_Karar" (
+  $IzinTalebi: Izin.IzinTalebi,
+  $YeniDurum: enum Ortak.TalepDurumu
+)
+folder 'Islemler'
+begin
+  $Ben = call microflow Izin.SUB_Izin_OturumCalisani();
+  call microflow Izin.SUB_Izin_OnayBilgisiYaz(IzinTalebi = $IzinTalebi, YeniDurum = $YeniDurum, KarariVeren = $Ben);
+  change $IzinTalebi (Durum = $YeniDurum, Izin.IzinTalebi_Onaylayan = $Ben) commit;
+  call microflow Izin.SUB_Izin_Denetle(IzinTalebi = $IzinTalebi, Islem = 'İzin kararı: ' + getCaption($YeniDurum));
+  if $YeniDurum = Ortak.TalepDurumu.Onaylandi then
+    retrieve $Sahip from $IzinTalebi/Izin.IzinTalebi_Calisan;
+    $Bakiye = call microflow Izin.SUB_Bakiye_Hesapla(Calisan = $Sahip, Yil = parseInteger(formatDateTimeUTC($IzinTalebi/Baslangic, 'yyyy')));
+  end if;
+end;
+
+/**
+ * Talebi iptal eder (Durum = IptalEdildi).
+ * @param $IzinTalebi Talep
+ */
+create or modify microflow "Izin"."SUB_Izin_Iptal" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+folder 'Islemler'
+begin
+  change $IzinTalebi (Durum = Ortak.TalepDurumu.IptalEdildi) commit;
+end;
+
+/**
+ * Oturumdaki kullanici talebi reddedebilir mi: Bekliyor ise talep sahibinin yoneticisi,
+ * YoneticiOnayladi ise IK; diger durumlarda kimse.
+ * @param $IzinTalebi Talep
+ * @returns true ise reddedebilir
+ */
+create or modify microflow "Izin"."SUB_Izin_RetYetkisi" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+returns Boolean
+folder 'Hesaplama'
+begin
+  if $IzinTalebi/Durum = Ortak.TalepDurumu.Bekliyor then
+    $YoneticisiMi = call microflow Izin.SUB_Izin_YoneticisiMi(IzinTalebi = $IzinTalebi);
+    return $YoneticisiMi;
+  end if;
+  if $IzinTalebi/Durum = Ortak.TalepDurumu.YoneticiOnayladi then
+    $IKMi = call microflow Izin.SUB_Izin_IKMi();
+    return $IKMi;
+  end if;
+  return false;
+end;
+
+-- ===================== Talep islemleri: sayfa butonlari (ACT_) =====================
+
+/**
+ * Taslak kaydet (Izin_Talep popup). Yalnizca talep sahibi, yalnizca Taslak durumunda.
+ * @param $IzinTalebi Taslak talep
+ */
+create or modify microflow "Izin"."ACT_Izin_TaslakKaydet" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+folder 'Islemler'
+begin
+  $SahibiMi = call microflow Izin.SUB_Izin_SahibiMi(IzinTalebi = $IzinTalebi);
+  if not($SahibiMi) then
+    show message 'Bu talebi yalnızca talep sahibi kaydedebilir.' type Error;
+    return;
+  end if;
+  if $IzinTalebi/Durum != Ortak.TalepDurumu.Taslak then
+    show message 'Yalnızca taslak durumundaki talepler düzenlenebilir.' type Error;
+    return;
+  end if;
+  call microflow Izin.SUB_Izin_TaslakKaydet(IzinTalebi = $IzinTalebi);
+  close page;
+end;
+
+/**
+ * Gonder (Izin_Talep popup). Yalnizca talep sahibi, yalnizca Taslak durumunda; VAL_Izin_Gonder
+ * gecerse SUB_Izin_Gonder ile onaya gonderir ve popup'i kapatir.
+ * @param $IzinTalebi Taslak talep
+ */
+create or modify microflow "Izin"."ACT_Izin_Gonder" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+folder 'Islemler'
+begin
+  $SahibiMi = call microflow Izin.SUB_Izin_SahibiMi(IzinTalebi = $IzinTalebi);
+  if not($SahibiMi) then
+    show message 'Bu talebi yalnızca talep sahibi gönderebilir.' type Error;
+    return;
+  end if;
+  if $IzinTalebi/Durum != Ortak.TalepDurumu.Taslak then
+    show message 'Yalnızca taslak durumundaki talepler gönderilebilir.' type Error;
+    return;
+  end if;
+  $Gecerli = call microflow Izin.VAL_Izin_Gonder(IzinTalebi = $IzinTalebi);
+  if not($Gecerli) then
+    return;
+  end if;
+  $YoneticiOnayina = call microflow Izin.SUB_Izin_Gonder(IzinTalebi = $IzinTalebi);
+  close page;
+  if $YoneticiOnayina then
+    show message 'İzin talebiniz yöneticinizin onayına gönderildi.' type Information;
+  else
+    show message 'İzin talebiniz gönderildi. Tanımlı yöneticiniz olmadığı için doğrudan İK onayına iletildi.' type Information;
+  end if;
+end;
+
+/**
+ * Yonetici onayi. Yalnizca talep sahibinin yoneticisi, yalnizca Bekliyor durumunda.
+ * IK onayi gerekiyorsa (SUB_Izin_IKOnayiGerekli) YoneticiOnayladi, degilse Onaylandi (+ bakiye).
+ * @param $IzinTalebi Talep
+ */
+create or modify microflow "Izin"."ACT_Izin_YoneticiOnayla" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+folder 'Islemler'
+begin
+  $YoneticisiMi = call microflow Izin.SUB_Izin_YoneticisiMi(IzinTalebi = $IzinTalebi);
+  if not($YoneticisiMi) then
+    show message 'Bu talebi yalnızca çalışanın yöneticisi onaylayabilir.' type Error;
+    return;
+  end if;
+  if $IzinTalebi/Durum != Ortak.TalepDurumu.Bekliyor then
+    show message 'Yalnızca yönetici onayı bekleyen talepler onaylanabilir.' type Error;
+    return;
+  end if;
+  $IKOnayiGerekli = call microflow Izin.SUB_Izin_IKOnayiGerekli(IzinTalebi = $IzinTalebi);
+  if $IKOnayiGerekli then
+    call microflow Izin.SUB_Izin_Karar(IzinTalebi = $IzinTalebi, YeniDurum = Ortak.TalepDurumu.YoneticiOnayladi);
+    show message 'Talep onaylandı ve İK onayına iletildi.' type Information;
+  else
+    call microflow Izin.SUB_Izin_Karar(IzinTalebi = $IzinTalebi, YeniDurum = Ortak.TalepDurumu.Onaylandi);
+    show message 'Talep onaylandı.' type Information;
+  end if;
+end;
+
+/**
+ * IK onayi. Yalnizca IK, yalnizca YoneticiOnayladi durumunda; IK uzmani kendi talebini onaylayamaz.
+ * @param $IzinTalebi Talep
+ */
+create or modify microflow "Izin"."ACT_Izin_IKOnayla" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+folder 'Islemler'
+begin
+  $IKMi = call microflow Izin.SUB_Izin_IKMi();
+  if not($IKMi) then
+    show message 'Bu işlem için İK yetkisi gerekir.' type Error;
+    return;
+  end if;
+  if $IzinTalebi/Durum != Ortak.TalepDurumu.YoneticiOnayladi then
+    show message 'Yalnızca İK onayı bekleyen talepler onaylanabilir.' type Error;
+    return;
+  end if;
+  $SahibiMi = call microflow Izin.SUB_Izin_SahibiMi(IzinTalebi = $IzinTalebi);
+  if $SahibiMi then
+    show message 'Kendi izin talebinizi onaylayamazsınız.' type Error;
+    return;
+  end if;
+  call microflow Izin.SUB_Izin_Karar(IzinTalebi = $IzinTalebi, YeniDurum = Ortak.TalepDurumu.Onaylandi);
+  show message 'Talep onaylandı.' type Information;
+end;
+
+/**
+ * Reddet (ret gerekcesi popup'i). Bekliyor iken yonetici, YoneticiOnayladi iken IK;
+ * ret gerekcesi zorunlu. Durum = Reddedildi; popup kapanir.
+ * @param $IzinTalebi Talep (RetGerekcesi doldurulmus)
+ */
+create or modify microflow "Izin"."ACT_Izin_Reddet" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+folder 'Islemler'
+begin
+  $Yetkili = call microflow Izin.SUB_Izin_RetYetkisi(IzinTalebi = $IzinTalebi);
+  if not($Yetkili) then
+    show message 'Bu talebi bu durumda reddetme yetkiniz yok.' type Error;
+    return;
+  end if;
+  $Gecerli = call microflow Izin.VAL_Izin_Reddet(IzinTalebi = $IzinTalebi);
+  if not($Gecerli) then
+    return;
+  end if;
+  call microflow Izin.SUB_Izin_Karar(IzinTalebi = $IzinTalebi, YeniDurum = Ortak.TalepDurumu.Reddedildi);
+  close page;
+  show message 'Talep reddedildi.' type Information;
+end;
+
+/**
+ * Iptal. Yalnizca talep sahibi; yalnizca Taslak, Bekliyor veya YoneticiOnayladi durumunda.
+ * @param $IzinTalebi Talep
+ */
+create or modify microflow "Izin"."ACT_Izin_Iptal" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+folder 'Islemler'
+begin
+  $SahibiMi = call microflow Izin.SUB_Izin_SahibiMi(IzinTalebi = $IzinTalebi);
+  if not($SahibiMi) then
+    show message 'Bu talebi yalnızca talep sahibi iptal edebilir.' type Error;
+    return;
+  end if;
+  if $IzinTalebi/Durum != Ortak.TalepDurumu.Taslak
+    and $IzinTalebi/Durum != Ortak.TalepDurumu.Bekliyor
+    and $IzinTalebi/Durum != Ortak.TalepDurumu.YoneticiOnayladi then
+    show message 'Onaylanmış, reddedilmiş veya iptal edilmiş talepler iptal edilemez.' type Error;
+    return;
+  end if;
+  call microflow Izin.SUB_Izin_Iptal(IzinTalebi = $IzinTalebi);
+  show message 'Talep iptal edildi.' type Information;
+end;
+
+-- ===================== Microflow erisimleri =====================
+grant execute on microflow Izin.ACT_Izin_TaslakKaydet to Izin.Calisan;
+grant execute on microflow Izin.ACT_Izin_Gonder to Izin.Calisan;
+grant execute on microflow Izin.ACT_Izin_Iptal to Izin.Calisan;
+grant execute on microflow Izin.ACT_Izin_YoneticiOnayla to Izin.Yonetici;
+grant execute on microflow Izin.ACT_Izin_IKOnayla to Izin.IKUzmani;
+grant execute on microflow Izin.ACT_Izin_Reddet to Izin.Yonetici, Izin.IKUzmani;

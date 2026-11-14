@@ -1,0 +1,577 @@
+mdl 1;
+-- Bilgi degisikligi talebi (Belge modulu) ve basit Profilim sayfasi (IK_Temel).
+-- Calisan kendi adres / telefon / IBAN / acil durum bilgisini dogrudan degistiremez: talep acar, IK onaylayinca
+-- deger Calisan kaydina uygulanir. EskiDeger sunucuda doldurulur; Durum ve tarihler yalnizca bu microflow'larla degisir.
+-- Profilim sayfasi sonradan 13_profil_ekip.mdl'ye tasindi.
+
+-- ===================== Hesaplama ve dogrulama =====================
+
+/**
+ * Calisanin, degisiklik alanina karsilik gelen guncel degeri.
+ * Adres -> Adres, Telefon -> Telefon, Banka -> IBAN, AcilDurumKisisi -> AcilDurumKisisi, AcilDurumTelefon -> AcilDurumTelefon.
+ * @param $Calisan Calisan
+ * @param $Alan Degisiklik alani
+ * @returns Guncel deger (bos olabilir)
+ */
+create or modify microflow "Belge"."SUB_BilgiDegisiklik_MevcutDeger" (
+  $Calisan: IK_Temel.Calisan,
+  $Alan: enum Belge.DegisiklikAlani
+)
+returns String
+folder 'BilgiDegisiklik'
+begin
+  if $Calisan = empty then
+    return empty;
+  end if;
+  case $Alan
+    when Adres then
+      return $Calisan/Adres;
+    when Telefon then
+      return $Calisan/Telefon;
+    when Banka then
+      return $Calisan/IBAN;
+    when AcilDurumKisisi then
+      return $Calisan/AcilDurumKisisi;
+    when AcilDurumTelefon then
+      return $Calisan/AcilDurumTelefon;
+    when (empty) then
+      return empty;
+  end case;
+end;
+
+/**
+ * IBAN'i bosluksuz ve buyuk harfle yazar ('tr12 0006 ...' -> 'TR120006...').
+ * @param $IBAN Girilen IBAN
+ * @returns Normallestirilmis IBAN (bos ise bos metin)
+ */
+create or modify microflow "Belge"."SUB_IBAN_Normallestir" (
+  $IBAN: String
+)
+returns String
+folder 'BilgiDegisiklik'
+begin
+  if $IBAN = empty then
+    return '';
+  end if;
+  return toUpperCase(replaceAll($IBAN, '\s', ''));
+end;
+
+/**
+ * IBAN bicim kontrolu: bosluklar atildiktan sonra 'TR' + 24 rakam (toplam 26 karakter).
+ * Kontrol basamagi (mod 97) dogrulanmaz; spesifikasyon bicim kontrolu istiyor.
+ * @param $IBAN Girilen IBAN
+ * @returns true ise gecerli bicim
+ */
+create or modify microflow "Belge"."VAL_IBAN" (
+  $IBAN: String
+)
+returns Boolean
+folder 'BilgiDegisiklik'
+begin
+  $Normal = call microflow Belge.SUB_IBAN_Normallestir(IBAN = $IBAN);
+  return isMatch($Normal, 'TR[0-9]{24}');
+end;
+
+/**
+ * Yeni degerin alana gore dogrulamasi (alan bazli mesaj YeniDeger'de): bos olamaz; IBAN 'TR' + 24 rakam;
+ * telefon 10-20 karakter, rakam / bosluk / + ( ) -; acil durum kisisi en fazla 200 karakter.
+ * @param $Talep Talep (Alan secilmis)
+ * @returns true ise gecerli
+ */
+create or modify microflow "Belge"."VAL_BilgiDegisiklik_Deger" (
+  $Talep: Belge.BilgiDegisiklikTalebi
+)
+returns Boolean
+folder 'BilgiDegisiklik'
+begin
+  if $Talep/YeniDeger = empty or trim($Talep/YeniDeger) = '' then
+    validation feedback $Talep/YeniDeger message 'Yeni değeri giriniz.';
+    return false;
+  end if;
+  if $Talep/Alan = Belge.DegisiklikAlani.Banka then
+    $IBANGecerli = call microflow Belge.VAL_IBAN(IBAN = $Talep/YeniDeger);
+    if not($IBANGecerli) then
+      validation feedback $Talep/YeniDeger message 'IBAN "TR" ile başlamalı ve ardından 24 rakam gelmelidir (örn. TR12 0006 4000 0011 2345 6789 01).';
+      return false;
+    end if;
+  elsif $Talep/Alan = Belge.DegisiklikAlani.Telefon or $Talep/Alan = Belge.DegisiklikAlani.AcilDurumTelefon then
+    if not(isMatch(trim($Talep/YeniDeger), '\+?[0-9 ()\-]{10,20}')) then
+      validation feedback $Talep/YeniDeger message 'Geçerli bir telefon numarası giriniz (örn. 0532 123 45 67).';
+      return false;
+    end if;
+  elsif $Talep/Alan = Belge.DegisiklikAlani.AcilDurumKisisi and length(trim($Talep/YeniDeger)) > 200 then
+    validation feedback $Talep/YeniDeger message 'Acil durum kişisi en fazla 200 karakter olabilir.';
+    return false;
+  end if;
+  return true;
+end;
+
+/**
+ * Gonderim dogrulamasi: alan secilmis; ayni alan icin bekleyen baska talep yok; yeni deger gecerli ve
+ * mevcut degerden farkli.
+ * @param $Talep Talep
+ * @returns true ise gonderilebilir
+ */
+create or modify microflow "Belge"."VAL_BilgiDegisiklik_Gonder" (
+  $Talep: Belge.BilgiDegisiklikTalebi
+)
+returns Boolean
+folder 'BilgiDegisiklik'
+begin
+  if $Talep/Alan = empty then
+    validation feedback $Talep/Alan message 'Değiştirmek istediğiniz bilgiyi seçiniz.';
+    return false;
+  end if;
+  retrieve $Calisan from $Talep/Belge.BilgiDegisiklikTalebi_Calisan;
+  declare $Alan enum Belge.DegisiklikAlani = $Talep/Alan;
+  retrieve $Bekleyen from Belge.BilgiDegisiklikTalebi
+    where [Belge.BilgiDegisiklikTalebi_Calisan = $Calisan and Alan = $Alan and Durum = 'Bekliyor' and id != $Talep]
+    first;
+  if $Bekleyen != empty then
+    validation feedback $Talep/Alan message 'Bu bilgi için İK onayı bekleyen bir talebiniz zaten var.';
+    return false;
+  end if;
+  $DegerGecerli = call microflow Belge.VAL_BilgiDegisiklik_Deger(Talep = $Talep);
+  if not($DegerGecerli) then
+    return false;
+  end if;
+  $Mevcut = call microflow Belge.SUB_BilgiDegisiklik_MevcutDeger(Calisan = $Calisan, Alan = $Alan);
+  declare $Yeni String = trim($Talep/YeniDeger);
+  if $Alan = Belge.DegisiklikAlani.Banka then
+    $NormalYeni = call microflow Belge.SUB_IBAN_Normallestir(IBAN = $Talep/YeniDeger);
+    set $Yeni = $NormalYeni;
+  end if;
+  if $Mevcut != empty and $Yeni = $Mevcut then
+    validation feedback $Talep/YeniDeger message 'Yeni değer mevcut değerle aynı.';
+    return false;
+  end if;
+  return true;
+end;
+
+/**
+ * Ret dogrulamasi: ret gerekcesi zorunlu.
+ * @param $Talep Talep
+ * @returns true ise gerekce yazilmis
+ */
+create or modify microflow "Belge"."VAL_BilgiDegisiklik_Reddet" (
+  $Talep: Belge.BilgiDegisiklikTalebi
+)
+returns Boolean
+folder 'BilgiDegisiklik'
+begin
+  if trim($Talep/RetGerekcesi) = '' then
+    validation feedback $Talep/RetGerekcesi message 'Ret gerekçesini yazınız.';
+    return false;
+  end if;
+  return true;
+end;
+
+-- ===================== Islemler (SUB_) =====================
+
+/**
+ * Denetim kaydi: bilgi degisikligi talebi uzerindeki islem (NesneId = Mendix id).
+ * Nesne metninde degerler yazilmaz (IBAN / adres denetim kaydina kopyalanmasin diye), yalnizca alan.
+ * @param $Talep Talep
+ * @param $Islem Islem adi
+ */
+create or modify microflow "Belge"."SUB_BilgiDegisiklik_Denetle" (
+  $Talep: Belge.BilgiDegisiklikTalebi,
+  $Islem: String
+)
+folder 'Denetim'
+begin
+  retrieve $Sahip from $Talep/Belge.BilgiDegisiklikTalebi_Calisan;
+  $NesneId = call java action Ortak.JA_NesneId(Nesne = $Talep) on error without rollback begin
+    log error node 'Ortak' 'Denetim kaydı için nesne kimliği alınamadı: {1}' with ({1} = $latestError/Message);
+    $DenetimKimliksiz = call microflow Ortak.SUB_Denetim_Kaydet(Islem = $Islem, Nesne = 'Bilgi değişikliği ' + $Sahip/SicilNo + ' ' + getCaption($Talep/Alan), NesneId = '');
+    return;
+  end error;
+  $Denetim = call microflow Ortak.SUB_Denetim_Kaydet(Islem = $Islem, Nesne = 'Bilgi değişikliği ' + $Sahip/SicilNo + ' ' + getCaption($Talep/Alan), NesneId = $NesneId);
+end;
+
+/**
+ * Calisana bagli yeni bilgi degisikligi talebi (kaydedilmez).
+ * @param $Calisan Talep sahibi
+ * @returns Yeni talep
+ */
+create or modify microflow "Belge"."SUB_BilgiDegisiklik_Yeni" (
+  $Calisan: IK_Temel.Calisan
+)
+returns Belge.BilgiDegisiklikTalebi as $Talep
+folder 'BilgiDegisiklik'
+begin
+  $Talep = create Belge.BilgiDegisiklikTalebi (Durum = Ortak.TalepDurumu.Bekliyor, Belge.BilgiDegisiklikTalebi_Calisan = $Calisan);
+  return $Talep;
+end;
+
+/**
+ * EskiDeger'i secilen alanin guncel degeriyle doldurur (kaydetmez).
+ * @param $Talep Talep
+ */
+create or modify microflow "Belge"."SUB_BilgiDegisiklik_EskiDegerDoldur" (
+  $Talep: Belge.BilgiDegisiklikTalebi
+)
+folder 'BilgiDegisiklik'
+begin
+  retrieve $Calisan from $Talep/Belge.BilgiDegisiklikTalebi_Calisan;
+  $Mevcut = call microflow Belge.SUB_BilgiDegisiklik_MevcutDeger(Calisan = $Calisan, Alan = $Talep/Alan);
+  change $Talep (EskiDeger = $Mevcut);
+end;
+
+/**
+ * Dogrulanmis talebi IK onayina gonderir: EskiDeger sunucuda yeniden doldurulur, IBAN normallestirilir,
+ * Durum = Bekliyor, TalepTarihi = simdi.
+ * @param $Talep Talep
+ */
+create or modify microflow "Belge"."SUB_BilgiDegisiklik_Gonder" (
+  $Talep: Belge.BilgiDegisiklikTalebi
+)
+folder 'BilgiDegisiklik'
+begin
+  call microflow Belge.SUB_BilgiDegisiklik_EskiDegerDoldur(Talep = $Talep);
+  declare $Yeni String = trim($Talep/YeniDeger);
+  if $Talep/Alan = Belge.DegisiklikAlani.Banka then
+    $NormalYeni = call microflow Belge.SUB_IBAN_Normallestir(IBAN = $Talep/YeniDeger);
+    set $Yeni = $NormalYeni;
+  end if;
+  change $Talep (YeniDeger = $Yeni, Durum = Ortak.TalepDurumu.Bekliyor, TalepTarihi = [%CurrentDateTime%]) commit refresh;
+end;
+
+/**
+ * Onay: yeni degeri Calisan kaydina uygular, Durum = Onaylandi, KararTarihi = simdi; denetim kaydi.
+ * @param $Talep Bekleyen talep
+ */
+create or modify microflow "Belge"."SUB_BilgiDegisiklik_Uygula" (
+  $Talep: Belge.BilgiDegisiklikTalebi
+)
+folder 'BilgiDegisiklik'
+begin
+  retrieve $Calisan from $Talep/Belge.BilgiDegisiklikTalebi_Calisan;
+  declare $Yeni String = $Talep/YeniDeger;
+  case $Talep/Alan
+    when Adres then
+      change $Calisan (Adres = $Yeni) commit refresh;
+    when Telefon then
+      change $Calisan (Telefon = $Yeni) commit refresh;
+    when Banka then
+      change $Calisan (IBAN = $Yeni) commit refresh;
+    when AcilDurumKisisi then
+      change $Calisan (AcilDurumKisisi = $Yeni) commit refresh;
+    when AcilDurumTelefon then
+      change $Calisan (AcilDurumTelefon = $Yeni) commit refresh;
+    when (empty) then
+      return;
+  end case;
+  change $Talep (Durum = Ortak.TalepDurumu.Onaylandi, KararTarihi = [%CurrentDateTime%]) commit refresh;
+  call microflow Belge.SUB_BilgiDegisiklik_Denetle(Talep = $Talep, Islem = 'Bilgi değişikliği onaylandı');
+end;
+
+/**
+ * Ret: Durum = Reddedildi, KararTarihi = simdi; denetim kaydi.
+ * @param $Talep Bekleyen talep (RetGerekcesi yazilmis)
+ */
+create or modify microflow "Belge"."SUB_BilgiDegisiklik_Reddet" (
+  $Talep: Belge.BilgiDegisiklikTalebi
+)
+folder 'BilgiDegisiklik'
+begin
+  change $Talep (Durum = Ortak.TalepDurumu.Reddedildi, KararTarihi = [%CurrentDateTime%]) commit refresh;
+  call microflow Belge.SUB_BilgiDegisiklik_Denetle(Talep = $Talep, Islem = 'Bilgi değişikliği reddedildi');
+end;
+
+/**
+ * Oturumdaki kullanici talebin sahibi mi.
+ * @param $Talep Talep
+ * @returns true ise talep oturumdaki calisana ait
+ */
+create or modify microflow "Belge"."SUB_BilgiDegisiklik_SahibiMi" (
+  $Talep: Belge.BilgiDegisiklikTalebi
+)
+returns Boolean
+folder 'BilgiDegisiklik'
+begin
+  $Ben = call microflow Ortak.SUB_OturumCalisani();
+  retrieve $Sahip from $Talep/Belge.BilgiDegisiklikTalebi_Calisan;
+  return $Ben != empty and $Sahip != empty and $Ben = $Sahip;
+end;
+
+/**
+ * IK karar yetkisi: IK rolu, talep Bekliyor ve IK uzmani kendi talebine karar veremez.
+ * @param $Talep Talep
+ * @returns Bos metin ise yetkili; degilse kullaniciya gosterilecek neden
+ */
+create or modify microflow "Belge"."SUB_BilgiDegisiklik_KararEngeli" (
+  $Talep: Belge.BilgiDegisiklikTalebi
+)
+returns String
+folder 'BilgiDegisiklik'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($IKMi) then
+    return 'Bu işlem için İK yetkisi gerekir.';
+  end if;
+  if $Talep/Durum != Ortak.TalepDurumu.Bekliyor then
+    return 'Yalnızca bekleyen talepler için karar verilebilir.';
+  end if;
+  $SahibiMi = call microflow Belge.SUB_BilgiDegisiklik_SahibiMi(Talep = $Talep);
+  if $SahibiMi then
+    return 'Kendi bilgi değişikliği talebinize karar veremezsiniz.';
+  end if;
+  return '';
+end;
+
+-- ===================== Sayfa butonlari (ACT_) ve sayfalar =====================
+
+/**
+ * Alan secilince (combobox OnChange) eski degeri gosterir.
+ * @param $Talep Talep
+ */
+create or modify microflow "Belge"."ACT_BilgiDegisiklik_AlanDegisti" (
+  $Talep: Belge.BilgiDegisiklikTalebi
+)
+folder 'BilgiDegisiklik'
+begin
+  call microflow Belge.SUB_BilgiDegisiklik_EskiDegerDoldur(Talep = $Talep);
+end;
+
+/**
+ * Gonder (BilgiDegisiklik_Talep popup): yalnizca talep sahibi, henuz gonderilmemis talep.
+ * @param $Talep Talep
+ */
+create or modify microflow "Belge"."ACT_BilgiDegisiklik_Gonder" (
+  $Talep: Belge.BilgiDegisiklikTalebi
+)
+folder 'BilgiDegisiklik'
+begin
+  $SahibiMi = call microflow Belge.SUB_BilgiDegisiklik_SahibiMi(Talep = $Talep);
+  if not($SahibiMi) then
+    show message 'Bu talebi yalnızca talep sahibi gönderebilir.' type Error;
+    return;
+  end if;
+  if $Talep/TalepTarihi != empty then
+    show message 'Bu talep zaten gönderilmiş.' type Error;
+    return;
+  end if;
+  $Gecerli = call microflow Belge.VAL_BilgiDegisiklik_Gonder(Talep = $Talep);
+  if not($Gecerli) then
+    return;
+  end if;
+  call microflow Belge.SUB_BilgiDegisiklik_Gonder(Talep = $Talep);
+  close page;
+  show message 'Değişiklik talebiniz İK onayına gönderildi.' type Information;
+end;
+
+/** Bilgi degisikligi talebi (calisan, popup). */
+create or modify page "Belge"."BilgiDegisiklik_Talep" folder 'Sayfa' (
+  Title: 'Bilgi değişikliği talebi',
+  Layout: Atlas_Core.PopupLayout,
+  PopupResizable: true,
+  PopupCloseAction: btnBilgiVazgec,
+  Params: ( $BilgiDegisiklikTalebi: Belge.BilgiDegisiklikTalebi )
+) {
+  layoutgrid lgBilgiTalep {
+    row {
+      column (DesktopWidth: AutoFill) {
+        dataview dvBilgiTalep (DataSource: $BilgiDegisiklikTalebi) {
+          combobox cbBilgiAlan (
+            Label: 'Değiştirilecek bilgi',
+            Attribute: Alan,
+            OnChange: call microflow Belge.ACT_BilgiDegisiklik_AlanDegisti(Talep = $currentObject)
+          )
+          textbox tbBilgiEski (Label: 'Mevcut değer', Attribute: EskiDeger, Editable: Never)
+          textarea taBilgiYeni (Label: 'Yeni değer', Attribute: YeniDeger, NumberOfLines: 2)
+          dynamictext txtBilgiNot (
+            Content: 'Değişiklik İK onayından sonra kaydınıza işlenir. IBAN için TR ile başlayan 26 karakterlik numarayı giriniz.',
+            Class: 'text-muted'
+          )
+          footer {
+            actionbutton btnBilgiGonder (
+              Caption: 'Gönder',
+              Action: call microflow Belge.ACT_BilgiDegisiklik_Gonder(Talep = $BilgiDegisiklikTalebi),
+              ButtonStyle: Primary
+            )
+            actionbutton btnBilgiVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Yeni bilgi degisikligi talebi: oturumdaki calisana bagli talebi olusturur ve popup'i acar. */
+create or modify microflow "Belge"."ACT_BilgiDegisiklik_Yeni" ()
+folder 'BilgiDegisiklik'
+begin
+  $Ben = call microflow Ortak.SUB_OturumCalisani();
+  if $Ben = empty then
+    show message 'Kullanıcınız bir çalışan kaydına bağlı değil. İK ile iletişime geçiniz.' type Error;
+    return;
+  end if;
+  $Talep = call microflow Belge.SUB_BilgiDegisiklik_Yeni(Calisan = $Ben);
+  show page Belge.BilgiDegisiklik_Talep (BilgiDegisiklikTalebi = $Talep);
+end;
+
+/**
+ * Onayla (IK): degeri Calisan kaydina uygular.
+ * @param $Talep Bekleyen talep
+ */
+create or modify microflow "Belge"."ACT_BilgiDegisiklik_Onayla" (
+  $Talep: Belge.BilgiDegisiklikTalebi
+)
+folder 'BilgiDegisiklik'
+begin
+  $Engel = call microflow Belge.SUB_BilgiDegisiklik_KararEngeli(Talep = $Talep);
+  if $Engel != '' then
+    show message '{1}' type Error with ({1} = $Engel);
+    return;
+  end if;
+  call microflow Belge.SUB_BilgiDegisiklik_Uygula(Talep = $Talep);
+  show message 'Talep onaylandı; yeni değer çalışan kaydına işlendi.' type Information;
+end;
+
+/**
+ * Reddet (BilgiDegisiklik_Reddet popup, IK): ret gerekcesi zorunlu.
+ * @param $Talep Bekleyen talep
+ */
+create or modify microflow "Belge"."ACT_BilgiDegisiklik_Reddet" (
+  $Talep: Belge.BilgiDegisiklikTalebi
+)
+folder 'BilgiDegisiklik'
+begin
+  $Engel = call microflow Belge.SUB_BilgiDegisiklik_KararEngeli(Talep = $Talep);
+  if $Engel != '' then
+    show message '{1}' type Error with ({1} = $Engel);
+    return;
+  end if;
+  $Gecerli = call microflow Belge.VAL_BilgiDegisiklik_Reddet(Talep = $Talep);
+  if not($Gecerli) then
+    return;
+  end if;
+  call microflow Belge.SUB_BilgiDegisiklik_Reddet(Talep = $Talep);
+  close page;
+  show message 'Talep reddedildi.' type Information;
+end;
+
+/** Bilgi degisikligi ret gerekcesi (IK, popup). */
+create or modify page "Belge"."BilgiDegisiklik_Reddet" folder 'Sayfa/IK' (
+  Title: 'Bilgi değişikliği talebini reddet',
+  Layout: Atlas_Core.PopupLayout,
+  PopupResizable: true,
+  PopupCloseAction: btnBilgiRetVazgec,
+  Params: ( $BilgiDegisiklikTalebi: Belge.BilgiDegisiklikTalebi )
+) {
+  layoutgrid lgBilgiRet {
+    row {
+      column (DesktopWidth: AutoFill) {
+        dataview dvBilgiRet (DataSource: $BilgiDegisiklikTalebi) {
+          textarea taBilgiRetGerekcesi (Label: 'Ret gerekçesi', Attribute: RetGerekcesi, NumberOfLines: 4)
+          footer {
+            actionbutton btnBilgiRetOnay (
+              Caption: 'Reddet',
+              Action: call microflow Belge.ACT_BilgiDegisiklik_Reddet(Talep = $BilgiDegisiklikTalebi),
+              ButtonStyle: Danger
+            )
+            actionbutton btnBilgiRetVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Bilgi degisikligi talepleri (IK): bekleyenler (onayla / reddet) ve tumu. */
+create or modify page "Belge"."BilgiDegisiklik_Yonetimi" folder 'Sayfa/IK' (
+  Title: 'Bilgi değişikliği talepleri',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'bilgi-degisikligi-talepleri'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnBilgiYonetimBaslik (Class: 'pageheader') {
+          dynamictext txtBilgiYonetimBaslik (Content: 'Bilgi değişikliği talepleri', RenderMode: H2, Class: 'pageheader-title')
+        }
+        tabcontainer tcBilgiTalepleri {
+          tabpage tpBilgiBekleyen (Caption: 'Bekleyen') {
+            datagrid dgBilgiBekleyen (
+              Pagination: loadMore,
+              LoadMoreButtonCaption: 'Daha fazla göster',
+              DataSource: database from Belge.BilgiDegisiklikTalebi where [Durum = 'Bekliyor' and TalepTarihi != empty] sort by TalepTarihi asc
+            ) {
+              column (Attribute: BilgiDegisiklikTalebi_Calisan/SicilNo, Caption: 'Sicil') {
+                textfilter tfBilgiBekleyenSicil
+              }
+              column (Attribute: BilgiDegisiklikTalebi_Calisan/Ad, Caption: 'Ad')
+              column (Attribute: BilgiDegisiklikTalebi_Calisan/Soyad, Caption: 'Soyad')
+              column (Attribute: Alan, Caption: 'Bilgi') {
+                dropdownfilter ddfBilgiBekleyenAlan
+              }
+              column (Attribute: EskiDeger, Caption: 'Mevcut değer')
+              column (Attribute: YeniDeger, Caption: 'Yeni değer')
+              column (Attribute: TalepTarihi, Caption: 'Talep tarihi', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = TalepTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy HH:mm')))
+              column (Attribute: Durum, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+                actionbutton btnBilgiOnayla (
+                  Caption: 'Onayla',
+                  Action: call microflow Belge.ACT_BilgiDegisiklik_Onayla(Talep = $currentObject) with (
+                    Confirmation: 'Yeni değer çalışan kaydına işlenecek. Onaylıyor musunuz?', ProceedCaption: 'Onayla', CancelCaption: 'Vazgeç'),
+                  ButtonStyle: Success
+                )
+                actionbutton btnBilgiReddet (
+                  Caption: 'Reddet',
+                  Action: show page Belge.BilgiDegisiklik_Reddet(BilgiDegisiklikTalebi = $currentObject),
+                  ButtonStyle: Danger,
+                  DesignProperties: ('Spacing': ('margin-left': 'S'))
+                )
+              }
+            }
+          }
+          tabpage tpBilgiTumu (Caption: 'Tümü') {
+            datagrid dgBilgiTumu (
+              Pagination: loadMore,
+              LoadMoreButtonCaption: 'Daha fazla göster',
+              DataSource: database from Belge.BilgiDegisiklikTalebi where [TalepTarihi != empty] sort by TalepTarihi desc
+            ) {
+              column (Attribute: BilgiDegisiklikTalebi_Calisan/SicilNo, Caption: 'Sicil') {
+                textfilter tfBilgiTumSicil
+              }
+              column (Attribute: BilgiDegisiklikTalebi_Calisan/Ad, Caption: 'Ad') {
+                textfilter tfBilgiTumAd
+              }
+              column (Attribute: BilgiDegisiklikTalebi_Calisan/Soyad, Caption: 'Soyad') {
+                textfilter tfBilgiTumSoyad
+              }
+              column (Attribute: Alan, Caption: 'Bilgi') {
+                dropdownfilter ddfBilgiTumAlan
+              }
+              column (Attribute: EskiDeger, Caption: 'Eski değer')
+              column (Attribute: YeniDeger, Caption: 'Yeni değer')
+              column (Attribute: TalepTarihi, Caption: 'Talep tarihi', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = TalepTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy'))) {
+                datefilter dfBilgiTumTarih
+              }
+              column (Attribute: Durum, Caption: 'Durum', ShowContentAs: customContent) {
+                dynamictext txtBilgiTumDurum (
+                  Content: '{1}',
+                  ContentParams: ({1} = Durum),
+                  DynamicClasses: 'badge ' + (if $currentObject/Durum = Ortak.TalepDurumu.Onaylandi then 'label-success' else if $currentObject/Durum = Ortak.TalepDurumu.Reddedildi then 'label-danger' else 'label-warning')
+                )
+                dropdownfilter ddfBilgiTumDurum
+              }
+              column (Attribute: RetGerekcesi, Caption: 'Ret gerekçesi')
+            }
+          }
+        }
+      }
+    }
+  }
+};
+
+-- ===================== Erisimler =====================
+grant execute on microflow Belge.ACT_BilgiDegisiklik_Yeni to Belge.Calisan;
+grant execute on microflow Belge.ACT_BilgiDegisiklik_AlanDegisti to Belge.Calisan;
+grant execute on microflow Belge.ACT_BilgiDegisiklik_Gonder to Belge.Calisan;
+grant execute on microflow Belge.ACT_BilgiDegisiklik_Onayla to Belge.IKUzmani;
+grant execute on microflow Belge.ACT_BilgiDegisiklik_Reddet to Belge.IKUzmani;
+
+grant view on page Belge.BilgiDegisiklik_Talep to Belge.Calisan;
+grant view on page Belge.BilgiDegisiklik_Yonetimi to Belge.IKUzmani;
+grant view on page Belge.BilgiDegisiklik_Reddet to Belge.IKUzmani;

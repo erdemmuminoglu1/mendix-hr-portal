@@ -1,0 +1,129 @@
+/**
+ * Bordro modulu microflow testleri (Faz 1 Parca 2).
+ * SUB_Bordro_DosyaAdiCoz: gecerli ad, yanlis ay (13), harf iceren yil, buyuk harf .PDF, eksik parca, PDF olmayan.
+ * SUB_Bordro_DonemAdi ve SUB_Bordro_DosyaIsle (eslesme, ayni donemin yerine gecme, sicil bulunamadi).
+ * Her test kendi verisini olusturur; varsayilan @cleanup rollback ile geri alinir.
+ */
+
+-- ===================== SUB_Bordro_DosyaAdiCoz =====================
+
+/**
+ * @test Gecerli ad: KE0014_2026_10.pdf -> sicil KE0014, 2026, 10
+ * @expect $Gecerli and $Sicil = 'KE0014' and $Yil = 2026 and $Ay = 10
+ */
+$Sonuc = call microflow Bordro.SUB_Bordro_DosyaAdiCoz(DosyaAdi = 'KE0014_2026_10.pdf');
+declare $Gecerli Boolean = $Sonuc/Gecerli;
+declare $Sicil String = $Sonuc/SicilNo;
+declare $Yil Integer = $Sonuc/Yil;
+declare $Ay Integer = $Sonuc/Ay;
+/
+
+/**
+ * @test Yanlis ay (13) gecersiz ad sayilir
+ * @expect not($Gecerli) and $Neden = Bordro.EslesmemeNedeni.GecersizAd
+ */
+$Sonuc = call microflow Bordro.SUB_Bordro_DosyaAdiCoz(DosyaAdi = 'KE0014_2026_13.pdf');
+declare $Gecerli Boolean = $Sonuc/Gecerli;
+declare $Neden enum Bordro.EslesmemeNedeni = $Sonuc/Neden;
+/
+
+/**
+ * @test Harf iceren yil gecersiz ad sayilir
+ * @expect not($Gecerli) and $Neden = Bordro.EslesmemeNedeni.GecersizAd
+ */
+$Sonuc = call microflow Bordro.SUB_Bordro_DosyaAdiCoz(DosyaAdi = 'KE0014_20A6_10.pdf');
+declare $Gecerli Boolean = $Sonuc/Gecerli;
+declare $Neden enum Bordro.EslesmemeNedeni = $Sonuc/Neden;
+/
+
+/**
+ * @test Buyuk harf uzanti (.PDF) ve tek haneli ay gecerlidir; sicil buyuk harfe cevrilir
+ * @expect $Gecerli and $Sicil = 'KE0014' and $Yil = 2026 and $Ay = 3
+ */
+$Sonuc = call microflow Bordro.SUB_Bordro_DosyaAdiCoz(DosyaAdi = 'ke0014_2026_3.PDF');
+declare $Gecerli Boolean = $Sonuc/Gecerli;
+declare $Sicil String = $Sonuc/SicilNo;
+declare $Yil Integer = $Sonuc/Yil;
+declare $Ay Integer = $Sonuc/Ay;
+/
+
+/**
+ * @test Eksik parca (ay yok) gecersiz ad sayilir
+ * @expect not($Gecerli) and $Neden = Bordro.EslesmemeNedeni.GecersizAd
+ */
+$Sonuc = call microflow Bordro.SUB_Bordro_DosyaAdiCoz(DosyaAdi = 'KE0014_2026.pdf');
+declare $Gecerli Boolean = $Sonuc/Gecerli;
+declare $Neden enum Bordro.EslesmemeNedeni = $Sonuc/Neden;
+/
+
+/**
+ * @test PDF olmayan dosya (ad bicimi dogru olsa da) PdfDegil
+ * @expect not($Gecerli) and $Neden = Bordro.EslesmemeNedeni.PdfDegil
+ */
+$Sonuc = call microflow Bordro.SUB_Bordro_DosyaAdiCoz(DosyaAdi = 'KE0014_2026_10.docx');
+declare $Gecerli Boolean = $Sonuc/Gecerli;
+declare $Neden enum Bordro.EslesmemeNedeni = $Sonuc/Neden;
+/
+
+-- ===================== SUB_Bordro_DonemAdi =====================
+
+/**
+ * @test Donem adi Turkce: Ocak, Ekim, Aralik
+ * @expect $Ocak = 'Ocak 2026' and $Ekim = 'Ekim 2026' and $Aralik = 'Aralık 2025'
+ */
+$Ocak = call microflow Bordro.SUB_Bordro_DonemAdi(Yil = 2026, Ay = 1);
+$Ekim = call microflow Bordro.SUB_Bordro_DonemAdi(Yil = 2026, Ay = 10);
+$Aralik = call microflow Bordro.SUB_Bordro_DonemAdi(Yil = 2025, Ay = 12);
+/
+
+-- ===================== SUB_Bordro_DosyaIsle =====================
+
+/**
+ * @test Eslesen dosya calisana baglanir; ayni calisan + donem icin eski bordro silinir (sonuc 2, tek kayit kalir)
+ * @expect $Ilk = 1 and $Ikinci = 2 and $Kalan = 1 and $Donem = 'Ekim 2031'
+ */
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTBRD1', Ad = 'Test', Soyad = 'Bordro', Aktif = true);
+commit $Calisan;
+$Yukleme = create Bordro.BordroYukleme (Name = 'test.zip');
+commit $Yukleme;
+$Dosya1 = create Bordro.Bordro (Name = 'TSTBRD1_2031_10.pdf');
+commit $Dosya1;
+$Ilk = call microflow Bordro.SUB_Bordro_DosyaIsle(Yukleme = $Yukleme, Dosya = $Dosya1);
+$Dosya2 = create Bordro.Bordro (Name = 'TSTBRD1_2031_10.pdf');
+commit $Dosya2;
+$Ikinci = call microflow Bordro.SUB_Bordro_DosyaIsle(Yukleme = $Yukleme, Dosya = $Dosya2);
+retrieve $Bordrolar from Bordro.Bordro where [Bordro.Bordro_Calisan = $Calisan];
+$Kalan = count $Bordrolar;
+declare $Donem String = $Dosya2/DonemAdi;
+/
+
+/**
+ * @test Sicil bulunamazsa (ya da calisan aktif degilse) dosya silinir ve neden yazilir
+ * @expect $Sonuc = 0 and $Pasif = 0 and $HataSayisi = 2 and $Neden = Bordro.EslesmemeNedeni.SicilBulunamadi
+ */
+$PasifCalisan = create IK_Temel.Calisan (SicilNo = 'TSTBRD2', Ad = 'Test', Soyad = 'Pasif', Aktif = false);
+commit $PasifCalisan;
+$Yukleme = create Bordro.BordroYukleme (Name = 'test.zip');
+commit $Yukleme;
+$Dosya = create Bordro.Bordro (Name = 'YOKBOYLE99_2031_10.pdf');
+commit $Dosya;
+$Sonuc = call microflow Bordro.SUB_Bordro_DosyaIsle(Yukleme = $Yukleme, Dosya = $Dosya);
+$PasifDosya = create Bordro.Bordro (Name = 'TSTBRD2_2031_10.pdf');
+commit $PasifDosya;
+$Pasif = call microflow Bordro.SUB_Bordro_DosyaIsle(Yukleme = $Yukleme, Dosya = $PasifDosya);
+retrieve $Hatalar from Bordro.YuklemeHatasi where [Bordro.YuklemeHatasi_BordroYukleme = $Yukleme];
+$HataSayisi = count $Hatalar;
+$IlkHata = head($Hatalar);
+declare $Neden enum Bordro.EslesmemeNedeni = $IlkHata/Neden;
+/
+
+/**
+ * @test Bordro yukle sayfasinin veri kaynagi sifir sayacli yeni (kaydedilmemis) yukleme nesnesi dondurur (Parca 4)
+ * @expect $Yukleme != empty and $Toplam = 0 and $Eslesen = 0 and $Kayitli = 0
+ */
+$Yukleme = call microflow Bordro.DS_Bordro_YeniYukleme();
+declare $Toplam Integer = $Yukleme/ToplamDosya;
+declare $Eslesen Integer = $Yukleme/Eslesen;
+retrieve $Kayitlar from Bordro.BordroYukleme where [id = $Yukleme];
+$Kayitli = count $Kayitlar;
+/

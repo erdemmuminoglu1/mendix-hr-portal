@@ -1,0 +1,132 @@
+mdl 1;
+-- view entity (OQL, veritabaninda toplanir) + IK sayfalari.
+-- Gorunurluk: yalnizca IK (Izin.IKUzmani) - docs/GEREKSINIMLER.md "IK raporlari". Admin rolu IK modul rolunu tasimaz.
+
+/** Rapor a: birim ve yil bazinda izin bakiyesi (calisan sayisi, hak edilen, devreden, kullanilan, kalan). */
+create or modify view entity Izin."RaporBirimIzin" (
+  "Yil": Integer,
+  "Birim": String(100),
+  "CalisanSayisi": Integer,
+  "HakEdilen": Decimal,
+  "Devreden": Decimal,
+  "Kullanilan": Decimal,
+  "Kalan": Decimal
+) as (
+  select b.Yil as Yil, u.Ad as Birim, count(c.SicilNo) as CalisanSayisi, sum(b.HakEdilen) as HakEdilen,
+    sum(b.Devreden) as Devreden, sum(b.Kullanilan) as Kullanilan,
+    sum(b.HakEdilen) + sum(b.Devreden) - sum(b.Kullanilan) as Kalan
+  from Izin.IzinBakiyesi as b
+  join b/Izin.IzinBakiyesi_Calisan/IK_Temel.Calisan as c
+  join c/IK_Temel.Calisan_Birim/IK_Temel.Birim as u
+  group by b.Yil, u.Ad
+);
+
+/** Rapor b: onayli izinlerin yil, ay ve izin turu bazinda dagilimi (baslangic tarihine gore). */
+create or modify view entity Izin."RaporTurDagilim" (
+  "Yil": Integer,
+  "AyNo": Integer,
+  "Tur": String(100),
+  "TalepSayisi": Integer,
+  "ToplamGun": Decimal
+) as (
+  select datepart(YEAR, t.Baslangic) as Yil, datepart(MONTH, t.Baslangic) as AyNo, k.Ad as Tur,
+    count(t.GunSayisi) as TalepSayisi, sum(t.GunSayisi) as ToplamGun
+  from Izin.IzinTalebi as t
+  join t/Izin.IzinTalebi_IzinTuru/Izin.IzinTuru as k
+  where t.Durum = 'Onaylandi'
+  group by datepart(YEAR, t.Baslangic), datepart(MONTH, t.Baslangic), k.Ad
+);
+
+grant read * on entity Izin.RaporBirimIzin to Izin.IKUzmani;
+grant read * on entity Izin.RaporTurDagilim to Izin.IKUzmani;
+
+/** Rapor tablosunu Excel'e aktarir (Data Widgets: Export_To_Excel; tablonun gorunen filtre/siralamasiyla). */
+create or modify nanoflow Izin."NF_Rapor_BirimIzin_Excel" ()
+folder 'Rapor'
+begin
+  call javascript action DataWidgets.Export_To_Excel (datagridName = 'dgRaporBirim', fileName = 'birim_izin_raporu', sheetName = 'Rapor', includeColumnHeaders = true, chunkSize = 200);
+end;
+grant execute on nanoflow Izin.NF_Rapor_BirimIzin_Excel to Izin.IKUzmani;
+
+/** Rapor a sayfasi: birim bazinda izin kullanimi ve kalan izin. */
+create or modify page "Izin"."Rapor_BirimIzinleri" folder 'Sayfa/Rapor' (
+  Title: 'Rapor: birim bazında izin kullanımı',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'rapor-birim-izin'
+) {
+  layoutgrid lgRaporBirim {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnRaporBirimBaslik (Class: 'pageheader') {
+          dynamictext txtRaporBirimBaslik (Content: 'Birim bazında izin kullanımı ve kalan izin', RenderMode: H2, Class: 'pageheader-title')
+        }
+        dynamictext txtRaporBirimAciklama (Content: 'Kalan = hak edilen + devreden − kullanılan. Kullanılan, onaylanan izin taleplerinin toplamıdır.', RenderMode: Paragraph)
+        actionbutton btnExcelBirim (Caption: 'Excel''e aktar', Action: call nanoflow Izin.NF_Rapor_BirimIzin_Excel)
+        datagrid dgRaporBirim (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from Izin.RaporBirimIzin sort by Yil desc
+        ) {
+          column (Attribute: Yil, Caption: 'Yıl') {
+            numberfilter nfRaporBirimYil
+          }
+          column (Attribute: Birim, Caption: 'Birim') {
+            textfilter tfRaporBirimAd
+          }
+          column (Attribute: CalisanSayisi, Caption: 'Çalışan')
+          column (Attribute: HakEdilen, Caption: 'Hak edilen (gün)')
+          column (Attribute: Devreden, Caption: 'Devreden (gün)')
+          column (Attribute: Kullanilan, Caption: 'Kullanılan (gün)')
+          column (Attribute: Kalan, Caption: 'Kalan (gün)')
+        }
+      }
+    }
+  }
+};
+
+/** Rapor tablosunu Excel'e aktarir (Data Widgets: Export_To_Excel; tablonun gorunen filtre/siralamasiyla). */
+create or modify nanoflow Izin."NF_Rapor_TurDagilim_Excel" ()
+folder 'Rapor'
+begin
+  call javascript action DataWidgets.Export_To_Excel (datagridName = 'dgRaporTur', fileName = 'izin_turu_dagilimi', sheetName = 'Rapor', includeColumnHeaders = true, chunkSize = 200);
+end;
+grant execute on nanoflow Izin.NF_Rapor_TurDagilim_Excel to Izin.IKUzmani;
+
+/** Rapor b sayfasi: izin turu dagilimi (yil / ay). */
+create or modify page "Izin"."Rapor_TurDagilimlari" folder 'Sayfa/Rapor' (
+  Title: 'Rapor: izin türü dağılımı',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'rapor-izin-turu'
+) {
+  layoutgrid lgRaporTur {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnRaporTurBaslik (Class: 'pageheader') {
+          dynamictext txtRaporTurBaslik (Content: 'İzin türü dağılımı (dönemsel)', RenderMode: H2, Class: 'pageheader-title')
+        }
+        dynamictext txtRaporTurAciklama (Content: 'Yalnızca onaylanmış izinler, izin başlangıç tarihinin yıl ve ayına göre sayılır.', RenderMode: Paragraph)
+        actionbutton btnExcelTur (Caption: 'Excel''e aktar', Action: call nanoflow Izin.NF_Rapor_TurDagilim_Excel)
+        datagrid dgRaporTur (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from Izin.RaporTurDagilim sort by Yil desc, AyNo desc
+        ) {
+          column (Attribute: Yil, Caption: 'Yıl') {
+            numberfilter nfRaporTurYil
+          }
+          column (Attribute: AyNo, Caption: 'Ay') {
+            numberfilter nfRaporTurAy
+          }
+          column (Attribute: Tur, Caption: 'İzin türü') {
+            textfilter tfRaporTurAd
+          }
+          column (Attribute: TalepSayisi, Caption: 'Talep sayısı')
+          column (Attribute: ToplamGun, Caption: 'Toplam gün')
+        }
+      }
+    }
+  }
+};
+
+grant view on page Izin.Rapor_BirimIzinleri to Izin.IKUzmani;
+grant view on page Izin.Rapor_TurDagilimlari to Izin.IKUzmani;

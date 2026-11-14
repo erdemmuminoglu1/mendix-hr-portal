@@ -1,0 +1,11 @@
+mdl 1;
+-- Tek seferlik. 03_guvenlik.mdl ve 12_icerik.mdl'den ONCE calistirilir.
+-- 1) Icerik.Duyuru'nun Calisan okuma kurali birim XPath'inden Hedefli / Duyuru_Hedef XPath'ine gecti. Farkli XPath
+--    ile grant mevcut kurali degistirmiyor, ikinci kural ekliyor (kurallar VEYA'lanir); once eski kural kaldirilir,
+--    ardindan 03 yeni kurali yazar.
+-- 2) Uc microflow'un akis sekli degisti (yeni return / kaldirilan return), yerinde guncellenemiyor (MDL-V1-REBUILD);
+--    silinir, 12 yeniden olusturur. DS_ microflow'larinin yetkilerini 12'nin grant'lari geri verir.
+revoke all on entity Icerik.Duyuru from Icerik.Calisan;
+drop microflow Icerik.DS_Duyuru_OkumaBilgisi;
+drop microflow Icerik.SUB_Duyuru_HedefKitle;
+drop microflow Icerik.DS_Duyuru_OkumaOzeti;

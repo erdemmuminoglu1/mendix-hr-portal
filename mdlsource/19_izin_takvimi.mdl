@@ -1,0 +1,590 @@
+mdl 1;
+-- Ekip izin takvimi (Izin modulu). Aylik tablo: satirlarda kisiler, sutunlarda gunler.
+-- Kapsam (her cagrida sunucuda yeniden belirlenir; istemciden gelen Takvim alanlarina guvenilmez):
+--   IK            -> secilen birimin (bos ise tum) aktif calisanlari, izin turu ve onay bekleyenler gorunur
+--   ekibi olan    -> kendi ekibi + kendisi, izin turu ve onay bekleyenler gorunur
+--   diger         -> kendi birimindeki aktif calisanlar; yalnizca onayli izinler, tur gorunmez ("izinli")
+-- Entity erisim kurallari degismez: takvim kalici olmayan nesnelerle microflow'da kurulur (kullanici onayi,
+-- docs/GEREKSINIMLER.md). Marketplace widget'i yok; izgara tema SCSS'iyle (theme/web/_ikportal-takvim.scss).
+
+-- ===================== Ekran nesneleri (kalici degil) =====================
+
+create or modify enumeration "Izin"."TakvimHucreTuru" (
+  "Kose" 'Köşe',
+  "GunBasligi" 'Gün başlığı',
+  "Ad" 'Ad',
+  "Gun" 'Gün'
+);
+
+create or modify enumeration "Izin"."TakvimDurumu" (
+  "Bos" 'Boş',
+  "HaftaSonu" 'Hafta sonu',
+  "Tatil" 'Resmi tatil',
+  "Izinli" 'İzinli',
+  "YarimGun" 'Yarım gün izinli',
+  "OnayBekliyor" 'Onay bekliyor'
+);
+
+/** Takvim sayfasinin baglami: hangi ay, (IK icin) hangi birim; basliklar yalnizca gosterim icindir. */
+create or modify non-persistent entity "Izin"."Takvim" (
+  "Yil": Integer,
+  "Ay": Integer,
+  "Baslik": String(50),
+  "Kapsam": String(200),
+  "IKMi": Boolean default false,
+  "GunSayisi": Integer default 30
+);
+create or modify association "Izin"."Takvim_Birim" from "Izin"."Takvim" to "IK_Temel"."Birim";
+
+/** Takvim izgarasinin bir hucresi (kose, gun basligi, kisi adi ya da gun); Sira'ya gore satir satir dizilir. */
+create or modify non-persistent entity "Izin"."TakvimHucresi" (
+  "Sira": Integer,
+  "Tur": Enumeration(Izin.TakvimHucreTuru),
+  "Durum": Enumeration(Izin.TakvimDurumu),
+  "Tarih": DateTime not localized,
+  "Metin": String(200),
+  "AltMetin": String(20),
+  "Bugun": Boolean default false,
+  "Ben": Boolean default false
+);
+
+/** Takvimin altindaki "bu ayki izinler" listesinin bir satiri. */
+create or modify non-persistent entity "Izin"."TakvimIzni" (
+  "Baslangic": DateTime not localized,
+  "AdSoyad": String(200),
+  "Tarihler": String(50),
+  "GunSayisi": Decimal,
+  "Ayrinti": String(200)
+);
+
+grant read * on entity "Izin"."Takvim" to "Izin"."Calisan";
+grant read *, write (Takvim_Birim) on entity "Izin"."Takvim" to "Izin"."IKUzmani";
+grant read * on entity "Izin"."TakvimHucresi" to "Izin"."Calisan";
+grant read * on entity "Izin"."TakvimIzni" to "Izin"."Calisan";
+
+-- ===================== Hesaplama =====================
+
+/**
+ * Takvimde gosterilecek calisanlar (ad, soyada gore).
+ * @param $Ben Oturumdaki calisan (bos olabilir)
+ * @param $IKMi IK ise birim filtresi uygulanir
+ * @param $EkipMi Ekibi olan yonetici ise ekibi + kendisi
+ * @param $Birim IK'nin sectigi birim (bos: tum aktif calisanlar)
+ * @returns Calisanlar
+ */
+create or modify microflow "Izin"."SUB_Takvim_Calisanlar" (
+  $Ben: IK_Temel.Calisan,
+  $IKMi: Boolean,
+  $EkipMi: Boolean,
+  $Birim: IK_Temel.Birim
+)
+returns List of IK_Temel.Calisan as $Liste
+folder 'Takvim'
+begin
+  if $IKMi then
+    if $Birim != empty then
+      retrieve $BirimListesi from IK_Temel.Calisan where [Aktif = true and IK_Temel.Calisan_Birim = $Birim] sort by Ad asc, Soyad asc;
+      return $BirimListesi;
+    end if;
+    retrieve $Hepsi from IK_Temel.Calisan where [Aktif = true] sort by Ad asc, Soyad asc;
+    return $Hepsi;
+  end if;
+  if $Ben = empty then
+    $Bos = create list of IK_Temel.Calisan;
+    return $Bos;
+  end if;
+  if $EkipMi then
+    retrieve $Ekip from IK_Temel.Calisan where [Aktif = true and (IK_Temel.Calisan_Yonetici = $Ben or id = $Ben)] sort by Ad asc, Soyad asc;
+    return $Ekip;
+  end if;
+  retrieve $BenimBirim from $Ben/IK_Temel.Calisan_Birim;
+  if $BenimBirim = empty then
+    $Yalniz = create list of IK_Temel.Calisan;
+    add $Ben to $Yalniz;
+    return $Yalniz;
+  end if;
+  retrieve $Liste from IK_Temel.Calisan where [Aktif = true and IK_Temel.Calisan_Birim = $BenimBirim] sort by Ad asc, Soyad asc;
+  return $Liste;
+end;
+
+/**
+ * Oturumdaki calisanin ekibi (Calisan_Yonetici ile kendisine bagli aktif calisan) var mi.
+ * @param $Ben Oturumdaki calisan
+ * @returns true ise ekip gorunumu
+ */
+create or modify microflow "Izin"."SUB_Takvim_EkipMi" (
+  $Ben: IK_Temel.Calisan
+)
+returns Boolean
+folder 'Takvim'
+begin
+  if $Ben = empty then
+    return false;
+  end if;
+  retrieve $Uye from IK_Temel.Calisan where [Aktif = true and IK_Temel.Calisan_Yonetici = $Ben] first;
+  return $Uye != empty;
+end;
+
+/**
+ * Ayin ilk gunu (UTC gece yarisi).
+ * @param $Yil Yil
+ * @param $Ay Ay (1-12)
+ * @returns Ayin ilk gunu
+ */
+create or modify microflow "Izin"."SUB_Takvim_AyBasi" (
+  $Yil: Integer,
+  $Ay: Integer
+)
+returns DateTime
+folder 'Takvim'
+begin
+  return parseDateTimeUTC(toString($Yil) + '-' + toString($Ay) + '-1', 'yyyy-M-d');
+end;
+
+/**
+ * Ayda gorunecek izin talepleri: tarihi aya dokunan onayli talepler; detayli gorunumde onay bekleyenler de.
+ * @param $AyBasi Ayin ilk gunu
+ * @param $Detayli Yonetici / IK gorunumu
+ * @returns Talepler (baslangica gore)
+ */
+create or modify microflow "Izin"."SUB_Takvim_Izinler" (
+  $AyBasi: DateTime,
+  $Detayli: Boolean
+)
+returns List of Izin.IzinTalebi as $Izinler
+folder 'Takvim'
+begin
+  declare $AySonu DateTime = addMonthsUTC($AyBasi, 1);
+  if $Detayli then
+    retrieve $Tumu from Izin.IzinTalebi
+      where [Baslangic < $AySonu and Bitis >= $AyBasi
+             and (Durum = 'Onaylandi' or Durum = 'Bekliyor' or Durum = 'YoneticiOnayladi')]
+      sort by Baslangic asc;
+    return $Tumu;
+  end if;
+  retrieve $Izinler from Izin.IzinTalebi
+    where [Baslangic < $AySonu and Bitis >= $AyBasi and Durum = 'Onaylandi']
+    sort by Baslangic asc;
+  return $Izinler;
+end;
+
+/**
+ * Ayin gun basliklari: gun no, hafta gunu kisaltmasi; hafta sonu / resmi tatil / bugun isaretli.
+ * @param $AyBasi Ayin ilk gunu
+ * @returns Basliklar (Sira = gun no)
+ */
+create or modify microflow "Izin"."SUB_Takvim_GunBasliklari" (
+  $AyBasi: DateTime
+)
+returns List of Izin.TakvimHucresi as $Basliklar
+folder 'Takvim'
+begin
+  $Basliklar = create list of Izin.TakvimHucresi;
+  declare $AySonu DateTime = addMonthsUTC($AyBasi, 1);
+  $Bugun = call microflow Izin.SUB_Izin_Bugun();
+  retrieve $Tatiller from Izin.ResmiTatil where [Tarih >= $AyBasi and Tarih < $AySonu];
+  declare $Gun DateTime = $AyBasi;
+  declare $No Integer = 1;
+  declare $HaftaGunu String = '';
+  declare $GunMetni String = '';
+  declare $Durum enum Izin.TakvimDurumu = Izin.TakvimDurumu.Bos;
+  declare $GunAdlari String = 'Pt,Sa,Ça,Pe,Cu,Ct,Pz,';
+  while $Gun < $AySonu
+  begin
+    set $HaftaGunu = formatDateTimeUTC($Gun, 'u');
+    set $GunMetni = formatDateTimeUTC($Gun, 'yyyy-MM-dd');
+    $Tatil = find $Tatiller where formatDateTimeUTC($currentObject/Tarih, 'yyyy-MM-dd') = $GunMetni;
+    set $Durum = if $HaftaGunu = '6' or $HaftaGunu = '7' then Izin.TakvimDurumu.HaftaSonu
+                 else if $Tatil != empty then Izin.TakvimDurumu.Tatil
+                 else Izin.TakvimDurumu.Bos;
+    $Baslik = create Izin.TakvimHucresi (
+      Sira = $No,
+      Tur = Izin.TakvimHucreTuru.GunBasligi,
+      Durum = $Durum,
+      Tarih = $Gun,
+      Metin = toString($No),
+      AltMetin = substring($GunAdlari, (parseInteger($HaftaGunu) - 1) * 3, 2),
+      Bugun = $Gun = $Bugun
+    );
+    add $Baslik to $Basliklar;
+    set $Gun = addDaysUTC($Gun, 1);
+    set $No = $No + 1;
+  end while;
+  return $Basliklar;
+end;
+
+/**
+ * Bir calisanin bir gunluk hucresi. Hafta sonu ve tam gun tatil once gelir; izin varsa onayli -> Izinli
+ * (tek gunluk yarim gun -> YarimGun), onay bekleyen -> OnayBekliyor. Detayli gorunumde metin izin turunun ilk harfi,
+ * degilse yalnizca isaret.
+ * @param $GunBasligi Gunun basligi (tarih, hafta sonu / tatil)
+ * @param $Izinler Calisanin aydaki izinleri
+ * @param $Detayli Yonetici / IK gorunumu
+ * @param $Sira Hucrenin sirasi
+ * @param $BenMi Oturumdaki calisanin satiri mi
+ * @returns Hucre
+ */
+create or modify microflow "Izin"."SUB_Takvim_GunHucresi" (
+  $GunBasligi: Izin.TakvimHucresi,
+  $Izinler: List of Izin.IzinTalebi,
+  $Detayli: Boolean,
+  $Sira: Integer,
+  $BenMi: Boolean
+)
+returns Izin.TakvimHucresi as $Hucre
+folder 'Takvim'
+begin
+  declare $Durum enum Izin.TakvimDurumu = $GunBasligi/Durum;
+  declare $Metin String = '';
+  if $Durum != Izin.TakvimDurumu.HaftaSonu then
+    $Izin = find $Izinler where $currentObject/Baslangic <= $GunBasligi/Tarih and $currentObject/Bitis >= $GunBasligi/Tarih;
+    if $Izin != empty then
+      set $Durum = if $Izin/Durum != Ortak.TalepDurumu.Onaylandi then Izin.TakvimDurumu.OnayBekliyor
+                   else if $Izin/YarimGun and $Izin/Baslangic = $Izin/Bitis then Izin.TakvimDurumu.YarimGun
+                   else Izin.TakvimDurumu.Izinli;
+      retrieve $Tur from $Izin/Izin.IzinTalebi_IzinTuru;
+      set $Metin = if not($Detayli) then '•' else if $Tur != empty then substring($Tur/Ad, 0, 1) else '';
+    end if;
+  end if;
+  $Hucre = create Izin.TakvimHucresi (
+    Sira = $Sira,
+    Tur = Izin.TakvimHucreTuru.Gun,
+    Durum = $Durum,
+    Tarih = $GunBasligi/Tarih,
+    Metin = $Metin,
+    AltMetin = '',
+    Bugun = $GunBasligi/Bugun,
+    Ben = $BenMi
+  );
+  return $Hucre;
+end;
+
+/**
+ * Takvim izgarasini kurar: kose + gun basliklari, sonra her calisan icin ad hucresi ve gun hucreleri
+ * (SUB_Takvim_GunHucresi).
+ * @param $Yil Yil
+ * @param $Ay Ay (1-12)
+ * @param $Calisanlar Satirlar
+ * @param $Detayli Yonetici / IK gorunumu
+ * @param $Ben Oturumdaki calisan (satiri vurgulanir; bos olabilir)
+ * @returns Hucreler, Sira'ya gore
+ */
+create or modify microflow "Izin"."SUB_Takvim_Hucreler" (
+  $Yil: Integer,
+  $Ay: Integer,
+  $Calisanlar: List of IK_Temel.Calisan,
+  $Detayli: Boolean,
+  $Ben: IK_Temel.Calisan
+)
+returns List of Izin.TakvimHucresi as $Sirali
+folder 'Takvim'
+begin
+  $AyBasi = call microflow Izin.SUB_Takvim_AyBasi(Yil = $Yil, Ay = $Ay);
+  $Izinler = call microflow Izin.SUB_Takvim_Izinler(AyBasi = $AyBasi, Detayli = $Detayli);
+  $Basliklar = call microflow Izin.SUB_Takvim_GunBasliklari(AyBasi = $AyBasi);
+  $Hucreler = create list of Izin.TakvimHucresi;
+  $Kose = create Izin.TakvimHucresi (Sira = 0, Tur = Izin.TakvimHucreTuru.Kose, Durum = Izin.TakvimDurumu.Bos, Metin = '', AltMetin = '');
+  add $Kose to $Hucreler;
+  add $Basliklar to $Hucreler;
+  declare $Satir Integer = 1;
+  loop $Calisan in $Calisanlar
+  begin
+    declare $BenMi Boolean = $Ben != empty and $Calisan = $Ben;
+    $Ad = create Izin.TakvimHucresi (
+      Sira = $Satir * 100,
+      Tur = Izin.TakvimHucreTuru.Ad,
+      Durum = Izin.TakvimDurumu.Bos,
+      Metin = $Calisan/Ad + ' ' + $Calisan/Soyad,
+      AltMetin = '',
+      Ben = $BenMi
+    );
+    add $Ad to $Hucreler;
+    $Kendi = filter $Izinler where $currentObject/Izin.IzinTalebi_Calisan = $Calisan;
+    loop $GunBasligi in $Basliklar
+    begin
+      $Hucre = call microflow Izin.SUB_Takvim_GunHucresi(GunBasligi = $GunBasligi, Izinler = $Kendi, Detayli = $Detayli, Sira = $Satir * 100 + $GunBasligi/Sira, BenMi = $BenMi);
+      add $Hucre to $Hucreler;
+    end loop;
+    set $Satir = $Satir + 1;
+  end loop;
+  $Sirali = sort $Hucreler by Sira asc;
+  return $Sirali;
+end;
+
+/**
+ * Takvimin altindaki izin listesi: kisi, tarih araligi, gun; detayli gorunumde tur ve durum.
+ * @param $Yil Yil
+ * @param $Ay Ay
+ * @param $Calisanlar Takvimdeki calisanlar
+ * @param $Detayli Yonetici / IK gorunumu
+ * @returns Izin satirlari (baslangica gore)
+ */
+create or modify microflow "Izin"."SUB_Takvim_IzinListesi" (
+  $Yil: Integer,
+  $Ay: Integer,
+  $Calisanlar: List of IK_Temel.Calisan,
+  $Detayli: Boolean
+)
+returns List of Izin.TakvimIzni as $Satirlar
+folder 'Takvim'
+begin
+  $Satirlar = create list of Izin.TakvimIzni;
+  $AyBasi = call microflow Izin.SUB_Takvim_AyBasi(Yil = $Yil, Ay = $Ay);
+  $Izinler = call microflow Izin.SUB_Takvim_Izinler(AyBasi = $AyBasi, Detayli = $Detayli);
+  declare $Ayrinti String = '';
+  loop $Izin in $Izinler
+  begin
+    retrieve $Sahip from $Izin/Izin.IzinTalebi_Calisan;
+    $Kapsamda = contains $Sahip in $Calisanlar;
+    if $Sahip != empty and $Kapsamda then
+      set $Ayrinti = '';
+      if $Detayli then
+        retrieve $Tur from $Izin/Izin.IzinTalebi_IzinTuru;
+        if $Tur != empty then
+          set $Ayrinti = ' · ' + $Tur/Ad;
+        end if;
+        set $Ayrinti = $Ayrinti + ' · ' + getCaption($Izin/Durum);
+      end if;
+      $Satir = create Izin.TakvimIzni (
+        Baslangic = $Izin/Baslangic,
+        AdSoyad = $Sahip/Ad + ' ' + $Sahip/Soyad,
+        Tarihler = formatDateTimeUTC($Izin/Baslangic, 'dd.MM.yyyy') + ' – ' + formatDateTimeUTC($Izin/Bitis, 'dd.MM.yyyy'),
+        GunSayisi = $Izin/GunSayisi,
+        Ayrinti = $Ayrinti
+      );
+      add $Satir to $Satirlar;
+    end if;
+  end loop;
+  return $Satirlar;
+end;
+
+/**
+ * Takvimin basligini ve kapsam metnini gunceller (oturumdaki kullaniciya gore).
+ * @param $Takvim Takvim
+ */
+create or modify microflow "Izin"."SUB_Takvim_Basliklar" (
+  $Takvim: Izin.Takvim
+)
+folder 'Takvim'
+begin
+  $DonemAdi = call microflow Bordro.SUB_Bordro_DonemAdi(Yil = $Takvim/Yil, Ay = $Takvim/Ay);
+  $AyBasi = call microflow Izin.SUB_Takvim_AyBasi(Yil = $Takvim/Yil, Ay = $Takvim/Ay);
+  declare $GunSayisi Integer = parseInteger(formatDateTimeUTC(addDaysUTC(addMonthsUTC($AyBasi, 1), -1), 'd'));
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  $Ben = call microflow Izin.SUB_Izin_OturumCalisani();
+  $EkipMi = call microflow Izin.SUB_Takvim_EkipMi(Ben = $Ben);
+  declare $Kapsam String = 'Biriminizdeki çalışanların onaylanmış izinleri.';
+  if $IKMi then
+    retrieve $Birim from $Takvim/Izin.Takvim_Birim;
+    if $Birim != empty then
+      set $Kapsam = $Birim/Ad + ' biriminin izinleri (onay bekleyenler dahil).';
+    else
+      set $Kapsam = 'Tüm birimlerin izinleri (onay bekleyenler dahil).';
+    end if;
+  elsif $EkipMi then
+    set $Kapsam = 'Ekibinizin izinleri (onay bekleyenler dahil).';
+  end if;
+  change $Takvim (Baslik = $DonemAdi, GunSayisi = $GunSayisi, IKMi = $IKMi, Kapsam = $Kapsam) refresh;
+end;
+
+-- ===================== Sayfa microflow'lari =====================
+
+/**
+ * Takvim sayfasinin baglami: bu ay; IK icin varsayilan birim kendi birimi.
+ * @returns Takvim
+ */
+create or modify microflow "Izin"."DS_Takvim_Yeni" ()
+returns Izin.Takvim as $Takvim
+folder 'Takvim'
+begin
+  $Bugun = call microflow Izin.SUB_Izin_Bugun();
+  $Takvim = create Izin.Takvim (
+    Yil = parseInteger(formatDateTimeUTC($Bugun, 'yyyy')),
+    Ay = parseInteger(formatDateTimeUTC($Bugun, 'M'))
+  );
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if $IKMi then
+    $Ben = call microflow Izin.SUB_Izin_OturumCalisani();
+    if $Ben != empty then
+      retrieve $BenimBirim from $Ben/IK_Temel.Calisan_Birim;
+      change $Takvim (Izin.Takvim_Birim = $BenimBirim);
+    end if;
+  end if;
+  call microflow Izin.SUB_Takvim_Basliklar(Takvim = $Takvim);
+  return $Takvim;
+end;
+
+/**
+ * Takvim izgarasi (list view kaynagi). Kapsam her cagrida sunucuda belirlenir.
+ * @param $Takvim Takvim (yalnizca yil, ay ve IK icin birim kullanilir)
+ * @returns Hucreler
+ */
+create or modify microflow "Izin"."DS_Takvim_Hucreler" (
+  $Takvim: Izin.Takvim
+)
+returns List of Izin.TakvimHucresi as $Hucreler
+folder 'Takvim'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  $Ben = call microflow Izin.SUB_Izin_OturumCalisani();
+  $EkipMi = call microflow Izin.SUB_Takvim_EkipMi(Ben = $Ben);
+  retrieve $Birim from $Takvim/Izin.Takvim_Birim;
+  $Calisanlar = call microflow Izin.SUB_Takvim_Calisanlar(Ben = $Ben, IKMi = $IKMi, EkipMi = $EkipMi, Birim = $Birim);
+  $Hucreler = call microflow Izin.SUB_Takvim_Hucreler(Yil = $Takvim/Yil, Ay = $Takvim/Ay, Calisanlar = $Calisanlar, Detayli = $IKMi or $EkipMi, Ben = $Ben);
+  return $Hucreler;
+end;
+
+/**
+ * Bu ayki izinler listesi (list view kaynagi). Kapsam her cagrida sunucuda belirlenir.
+ * @param $Takvim Takvim
+ * @returns Izin satirlari
+ */
+create or modify microflow "Izin"."DS_Takvim_Izinler" (
+  $Takvim: Izin.Takvim
+)
+returns List of Izin.TakvimIzni as $Satirlar
+folder 'Takvim'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  $Ben = call microflow Izin.SUB_Izin_OturumCalisani();
+  $EkipMi = call microflow Izin.SUB_Takvim_EkipMi(Ben = $Ben);
+  retrieve $Birim from $Takvim/Izin.Takvim_Birim;
+  $Calisanlar = call microflow Izin.SUB_Takvim_Calisanlar(Ben = $Ben, IKMi = $IKMi, EkipMi = $EkipMi, Birim = $Birim);
+  $Satirlar = call microflow Izin.SUB_Takvim_IzinListesi(Yil = $Takvim/Yil, Ay = $Takvim/Ay, Calisanlar = $Calisanlar, Detayli = $IKMi or $EkipMi);
+  return $Satirlar;
+end;
+
+/**
+ * Takvimin ayini degistirir: Fark -1 onceki, +1 sonraki, 0 bu ay; basliklari gunceller.
+ * @param $Takvim Takvim
+ * @param $Fark Ay farki
+ */
+create or modify microflow "Izin"."SUB_Takvim_AyDegistir" (
+  $Takvim: Izin.Takvim,
+  $Fark: Integer
+)
+folder 'Takvim'
+begin
+  $Bugun = call microflow Izin.SUB_Izin_Bugun();
+  $AyBasi = call microflow Izin.SUB_Takvim_AyBasi(Yil = $Takvim/Yil, Ay = $Takvim/Ay);
+  declare $Yeni DateTime = if $Fark = 0 then $Bugun else addMonthsUTC($AyBasi, $Fark);
+  change $Takvim (Yil = parseInteger(formatDateTimeUTC($Yeni, 'yyyy')), Ay = parseInteger(formatDateTimeUTC($Yeni, 'M')));
+  call microflow Izin.SUB_Takvim_Basliklar(Takvim = $Takvim);
+end;
+
+/**
+ * Ay degistir (sayfa butonlari): SUB_Takvim_AyDegistir.
+ * @param $Takvim Takvim
+ * @param $Fark Ay farki
+ */
+create or modify microflow "Izin"."ACT_Takvim_Ay" (
+  $Takvim: Izin.Takvim,
+  $Fark: Integer
+)
+folder 'Takvim'
+begin
+  call microflow Izin.SUB_Takvim_AyDegistir(Takvim = $Takvim, Fark = $Fark);
+end;
+
+/**
+ * IK birim secimi degisince basliklari ve izgarayi yeniler.
+ * @param $Takvim Takvim
+ */
+create or modify microflow "Izin"."ACT_Takvim_Yenile" (
+  $Takvim: Izin.Takvim
+)
+folder 'Takvim'
+begin
+  call microflow Izin.SUB_Takvim_Basliklar(Takvim = $Takvim);
+end;
+
+-- ===================== Sayfa =====================
+
+/** Ekip izin takvimi: aylik tablo + bu ayki izinler. */
+create or modify page "Izin"."Izin_Takvimi" folder 'Sayfa' (
+  Title: 'İzin takvimi',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'izin-takvimi'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        dataview dvTakvim (DataSource: microflow Izin.DS_Takvim_Yeni) {
+          container ctnTakvimBaslik (Class: 'pageheader') {
+            dynamictext txtTakvimBaslik (Content: 'İzin takvimi', RenderMode: H2, Class: 'pageheader-title')
+            dynamictext txtTakvimKapsam (Content: '{1}', ContentParams: ({1} = Kapsam), Class: 'text-muted')
+          }
+          container ctnTakvimAraclar (Class: 'takvim-araclar') {
+            actionbutton btnTakvimOnceki (
+              Caption: 'Önceki ay',
+              Action: call microflow Izin.ACT_Takvim_Ay(Takvim = $currentObject, Fark = -1),
+              Icon: 'Atlas_Core.Atlas_Filled.arrow-narrow-left'
+            )
+            dynamictext txtTakvimAy (Content: '{1}', ContentParams: ({1} = Baslik), RenderMode: H3, Class: 'takvim-ay')
+            actionbutton btnTakvimSonraki (
+              Caption: 'Sonraki ay',
+              Action: call microflow Izin.ACT_Takvim_Ay(Takvim = $currentObject, Fark = 1),
+              Icon: 'Atlas_Core.Atlas_Filled.arrow-narrow-right'
+            )
+            actionbutton btnTakvimBuAy (
+              Caption: 'Bu ay',
+              Action: call microflow Izin.ACT_Takvim_Ay(Takvim = $currentObject, Fark = 0)
+            )
+            combobox cbTakvimBirim (
+              Label: 'Birim',
+              Association: Takvim_Birim,
+              DataSource: database IK_Temel.Birim,
+              CaptionAttribute: Ad,
+              Visible: $currentObject/IKMi,
+              OnChange: call microflow Izin.ACT_Takvim_Yenile(Takvim = $currentObject)
+            )
+          }
+          container ctnTakvimAciklama (Class: 'takvim-aciklama') {
+            dynamictext txtLejantIzinli (Content: 'İzinli', Class: 'takvim-lejant takvim-Izinli')
+            dynamictext txtLejantYarim (Content: 'Yarım gün', Class: 'takvim-lejant takvim-YarimGun')
+            dynamictext txtLejantBekliyor (Content: 'Onay bekliyor', Class: 'takvim-lejant takvim-OnayBekliyor', Visible: $currentObject/IKMi or $currentObject/Kapsam = 'Ekibinizin izinleri (onay bekleyenler dahil).')
+            dynamictext txtLejantTatil (Content: 'Resmi tatil', Class: 'takvim-lejant takvim-Tatil')
+            dynamictext txtLejantHaftaSonu (Content: 'Hafta sonu', Class: 'takvim-lejant takvim-HaftaSonu')
+          }
+          container ctnTakvimKaydir (Class: 'takvim-kaydir') {
+            listview lvTakvim (
+              DataSource: microflow Izin.DS_Takvim_Hucreler(Takvim = $currentObject),
+              PageSize: 10000,
+              DynamicClasses: 'izin-takvim takvim-gun-' + toString($currentObject/GunSayisi)
+            ) {
+              container ctnHucre (
+                DynamicClasses: 'takvim-hucre takvim-' + getKey($currentObject/Tur) + ' takvim-' + getKey($currentObject/Durum)
+                  + (if $currentObject/Bugun then ' takvim-bugun' else '') + (if $currentObject/Ben then ' takvim-ben' else '')
+              ) {
+                dynamictext txtHucre (Content: '{1}', ContentParams: ({1} = Metin))
+                dynamictext txtHucreAlt (Content: '{1}', ContentParams: ({1} = AltMetin), Class: 'takvim-alt', Visible: $currentObject/AltMetin != '')
+              }
+            }
+          }
+          dynamictext txtTakvimIzinlerBaslik (Content: 'Bu ayki izinler', RenderMode: H4, DesignProperties: ('Spacing': ('margin-top': 'L')))
+          listview lvTakvimIzinler (
+            DataSource: microflow Izin.DS_Takvim_Izinler(Takvim = $currentObject),
+            PageSize: 200
+          ) {
+            container ctnTakvimIzin (Class: 'takvim-izin') {
+              dynamictext txtTakvimIzinAd (Content: '{1}', ContentParams: ({1} = AdSoyad), Class: 'takvim-izin-ad')
+              dynamictext txtTakvimIzinAyrinti (
+                Content: '{1} · {2} gün{3}',
+                ContentParams: ({1} = Tarihler, {2} = GunSayisi format (decimalPrecision: -1, groupDigits: false), {3} = Ayrinti),
+                Class: 'text-muted'
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+};
+
+-- ===================== Erisimler =====================
+grant execute on microflow Izin.DS_Takvim_Yeni to Izin.Calisan;
+grant execute on microflow Izin.DS_Takvim_Hucreler to Izin.Calisan;
+grant execute on microflow Izin.DS_Takvim_Izinler to Izin.Calisan;
+grant execute on microflow Izin.ACT_Takvim_Ay to Izin.Calisan;
+grant execute on microflow Izin.ACT_Takvim_Yenile to Izin.IKUzmani;
+grant view on page Izin.Izin_Takvimi to Izin.Calisan;

@@ -1,0 +1,66 @@
+/**
+ * Duyuru okuma orani raporu (Faz 2 Parca 4, rapor c): hedef kitle ve guncel surumu okuyan sayilari.
+ * Hedef kitle bir test biriminde sinirlanir; her test kendi verisini olusturur, rollback ile geri alinir.
+ */
+
+/**
+ * @test Hedef kitle 3 kisi, 2'si okudu: Hedef = 3, Okuyan = 2
+ * @expect $Satir != empty and $Satir/Hedef = 3 and $Satir/Okuyan = 2
+ */
+$Birim = create IK_Temel.Birim (Ad = 'TSTRPC Birim 1', Kod = 'TC1');
+commit $Birim;
+$C1 = create IK_Temel.Calisan (SicilNo = 'TSTRC11', Ad = 'Okur', Soyad = 'Bir', Aktif = true, IK_Temel.Calisan_Birim = $Birim);
+commit $C1;
+$C2 = create IK_Temel.Calisan (SicilNo = 'TSTRC12', Ad = 'Okur', Soyad = 'Iki', Aktif = true, IK_Temel.Calisan_Birim = $Birim);
+commit $C2;
+$C3 = create IK_Temel.Calisan (SicilNo = 'TSTRC13', Ad = 'Okur', Soyad = 'Uc', Aktif = true, IK_Temel.Calisan_Birim = $Birim);
+commit $C3;
+$Birimler = create list of IK_Temel.Birim;
+add $Birim to $Birimler;
+$Duyuru = create Icerik.Duyuru (Baslik = 'TSTRPC Duyuru 1', Icerik = 'Metin', YayinTarihi = [%CurrentDateTime%], ZorunluOkuma = true, Icerik.Duyuru_Birim = $Birimler);
+commit $Duyuru;
+call microflow Icerik.SUB_Duyuru_HedefleriYenile(Duyuru = $Duyuru);
+$K1 = call microflow Icerik.SUB_Duyuru_Okudum(Duyuru = $Duyuru, Calisan = $C1);
+$K2 = call microflow Icerik.SUB_Duyuru_Okudum(Duyuru = $Duyuru, Calisan = $C2);
+retrieve $Satir from Icerik.RaporDuyuruOkuma where Baslik = 'TSTRPC Duyuru 1' first;
+/
+
+/**
+ * @test Kimse okumadiysa satir yine gorunur: Okuyan = 0
+ * @expect $Satir != empty and $Satir/Hedef = 2 and $Satir/Okuyan = 0
+ */
+$Birim = create IK_Temel.Birim (Ad = 'TSTRPC Birim 2', Kod = 'TC2');
+commit $Birim;
+$C1 = create IK_Temel.Calisan (SicilNo = 'TSTRC21', Ad = 'Okur', Soyad = 'Dort', Aktif = true, IK_Temel.Calisan_Birim = $Birim);
+commit $C1;
+$C2 = create IK_Temel.Calisan (SicilNo = 'TSTRC22', Ad = 'Okur', Soyad = 'Bes', Aktif = true, IK_Temel.Calisan_Birim = $Birim);
+commit $C2;
+$Birimler = create list of IK_Temel.Birim;
+add $Birim to $Birimler;
+$Duyuru = create Icerik.Duyuru (Baslik = 'TSTRPC Duyuru 2', Icerik = 'Metin', YayinTarihi = [%CurrentDateTime%], Icerik.Duyuru_Birim = $Birimler);
+commit $Duyuru;
+call microflow Icerik.SUB_Duyuru_HedefleriYenile(Duyuru = $Duyuru);
+retrieve $Satir from Icerik.RaporDuyuruOkuma where Baslik = 'TSTRPC Duyuru 2' first;
+/
+
+/**
+ * @test Yeni surumde eski okumalar sayilmaz: Okuyan = 0, sonra yeni surumu okuyan 1
+ * @expect $Once/Okuyan = 0 and $Sonra/Okuyan = 1 and $Sonra/Surum = 2
+ */
+$Birim = create IK_Temel.Birim (Ad = 'TSTRPC Birim 3', Kod = 'TC3');
+commit $Birim;
+$C1 = create IK_Temel.Calisan (SicilNo = 'TSTRC31', Ad = 'Okur', Soyad = 'Alti', Aktif = true, IK_Temel.Calisan_Birim = $Birim);
+commit $C1;
+$Birimler = create list of IK_Temel.Birim;
+add $Birim to $Birimler;
+$Duyuru = create Icerik.Duyuru (Baslik = 'TSTRPC Duyuru 3', Icerik = 'Ilk metin', YayinTarihi = [%CurrentDateTime%], ZorunluOkuma = true, Icerik.Duyuru_Birim = $Birimler);
+commit $Duyuru;
+$Yeni1 = call microflow Icerik.SUB_Duyuru_Kaydet(Duyuru = $Duyuru);
+$K1 = call microflow Icerik.SUB_Duyuru_Okudum(Duyuru = $Duyuru, Calisan = $C1);
+change $Duyuru (Icerik = 'Degisen metin');
+commit $Duyuru;
+$Yeni2 = call microflow Icerik.SUB_Duyuru_Kaydet(Duyuru = $Duyuru);
+retrieve $Once from Icerik.RaporDuyuruOkuma where Baslik = 'TSTRPC Duyuru 3' first;
+$K2 = call microflow Icerik.SUB_Duyuru_Okudum(Duyuru = $Duyuru, Calisan = $C1);
+retrieve $Sonra from Icerik.RaporDuyuruOkuma where Baslik = 'TSTRPC Duyuru 3' first;
+/

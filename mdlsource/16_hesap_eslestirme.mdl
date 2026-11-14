@@ -1,0 +1,164 @@
+mdl 1;
+-- Kullanici hesabi <-> calisan eslestirmesi (Calisan_Account), sistem yoneticisi icin.
+-- Administration modulune dokunulmaz. Admin user role'une IK_Temel.HesapYoneticisi modul rolu verilir (03_guvenlik.mdl):
+-- calisanlarda yalnizca Sicil no, Ad, Soyad, Aktif ve hesap baglantisini okur, yalnizca hesap baglantisini yazar
+-- (kullanici onayi, 4 Kasim 2026). Bir hesap en fazla bir calisana baglanir; her degisiklik denetim kaydina yazilir.
+
+-- ===================== Dogrulama =====================
+
+/**
+ * Hesap eslestirme dogrulamasi: secilen hesap baska bir calisana bagli olamaz.
+ * @param $Calisan Calisan (hesabi secilmis ya da bosaltilmis)
+ * @returns true ise gecerli
+ */
+create or modify microflow "IK_Temel"."VAL_Calisan_Hesap" (
+  $Calisan: IK_Temel.Calisan
+)
+returns Boolean as $Gecerli
+folder 'Dogrulama'
+begin
+  declare $Gecerli Boolean = true;
+  retrieve $Hesap from $Calisan/IK_Temel.Calisan_Account;
+  if $Hesap != empty then
+    retrieve $Diger from IK_Temel.Calisan
+      where [IK_Temel.Calisan_Account = $Hesap and id != $Calisan]
+      first;
+    if $Diger != empty then
+      set $Gecerli = false;
+      validation feedback $Calisan/IK_Temel.Calisan_Account message 'Bu hesap {1} {2} ({3}) çalışanına bağlı.' with ({1} = $Diger/Ad, {2} = $Diger/Soyad, {3} = $Diger/SicilNo);
+    end if;
+  end if;
+  return $Gecerli;
+end;
+
+-- ===================== Islemler =====================
+
+/**
+ * Hesap baglantisini kaydeder ve denetim kaydi yazar (baglandi / kaldirildi).
+ * @param $Calisan Dogrulanmis calisan
+ */
+create or modify microflow "IK_Temel"."SUB_Calisan_HesapKaydet" (
+  $Calisan: IK_Temel.Calisan
+)
+folder 'Islemler'
+begin
+  retrieve $Hesap from $Calisan/IK_Temel.Calisan_Account;
+  commit $Calisan with events refresh;
+  declare $Islem String = 'Kullanıcı hesabı bağlantısı kaldırıldı';
+  declare $Nesne String = 'Çalışan ' + $Calisan/SicilNo;
+  if $Hesap != empty then
+    set $Islem = 'Kullanıcı hesabı bağlandı';
+    set $Nesne = $Nesne + ' - hesap ' + $Hesap/Name;
+  end if;
+  $NesneId = call java action Ortak.JA_NesneId(Nesne = $Calisan) on error without rollback begin
+    log error node 'Ortak' 'Denetim kaydı için nesne kimliği alınamadı: {1}' with ({1} = $latestError/Message);
+    $DenetimKimliksiz = call microflow Ortak.SUB_Denetim_Kaydet(Islem = $Islem, Nesne = $Nesne, NesneId = '');
+    return;
+  end error;
+  $Kayit = call microflow Ortak.SUB_Denetim_Kaydet(Islem = $Islem, Nesne = $Nesne, NesneId = $NesneId);
+end;
+
+/**
+ * Hesabi kaydet (Calisan_HesapDuzenle popup): dogrula, kaydet, denetim kaydi yaz.
+ * @param $Calisan Calisan
+ */
+create or modify microflow "IK_Temel"."ACT_Calisan_HesapKaydet" (
+  $Calisan: IK_Temel.Calisan
+)
+folder 'Islemler'
+begin
+  $Gecerli = call microflow IK_Temel.VAL_Calisan_Hesap(Calisan = $Calisan);
+  if not($Gecerli) then
+    return;
+  end if;
+  call microflow IK_Temel.SUB_Calisan_HesapKaydet(Calisan = $Calisan);
+  close page;
+  show message 'Hesap eşleştirmesi kaydedildi.' type Information;
+end;
+
+-- ===================== Sayfalar =====================
+
+/** Calisanin kullanici hesabini sec / kaldir (Admin, popup). */
+create or modify page "IK_Temel"."Calisan_HesapDuzenle" folder 'Sayfa/Yonetim' (
+  Title: 'Hesap eşleştirme',
+  Layout: Atlas_Core.PopupLayout,
+  PopupResizable: true,
+  PopupCloseAction: btnHesapVazgec,
+  Params: ( $Calisan: IK_Temel.Calisan )
+) {
+  layoutgrid lgHesap {
+    row {
+      column (DesktopWidth: AutoFill) {
+        dataview dvHesap (DataSource: $Calisan) {
+          textbox tbHesapSicil (Label: 'Sicil no', Attribute: SicilNo, Editable: Never)
+          textbox tbHesapAd (Label: 'Ad', Attribute: Ad, Editable: Never)
+          textbox tbHesapSoyad (Label: 'Soyad', Attribute: Soyad, Editable: Never)
+          combobox cbHesapHesap (
+            Label: 'Kullanıcı hesabı',
+            Association: Calisan_Account,
+            DataSource: database Administration.Account,
+            optionsSourceAssociationCaptionType: expression,
+            optionsSourceAssociationCaptionExpression: 'if $currentObject/FullName = empty or $currentObject/FullName = '''' then $currentObject/Name else $currentObject/Name + '' ('' + $currentObject/FullName + '')'''
+          )
+          dynamictext txtHesapNot (Content: 'Bir hesap yalnızca bir çalışana bağlanabilir. Bağlantıyı kaldırmak için seçimi temizleyin.', Class: 'text-muted')
+          footer {
+            actionbutton btnHesapKaydet (
+              Caption: 'Kaydet',
+              Action: call microflow IK_Temel.ACT_Calisan_HesapKaydet(Calisan = $Calisan),
+              ButtonStyle: Primary
+            )
+            actionbutton btnHesapVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Calisan <-> kullanici hesabi eslestirmesi (Admin): tum calisanlar ve bagli hesaplari. */
+create or modify page "IK_Temel"."Calisan_HesapEslestirme" folder 'Sayfa/Yonetim' (
+  Title: 'Hesap eşleştirme',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'hesap-eslestirme'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnHesapBaslik (Class: 'pageheader') {
+          dynamictext txtHesapBaslik (Content: 'Hesap eşleştirme', RenderMode: H2, Class: 'pageheader-title')
+          dynamictext txtHesapAlt (Content: 'Çalışanların portala giriş yaptığı kullanıcı hesaplarını buradan bağlayın. Hesabı olmayan çalışan portalda kendi kayıtlarını göremez.', Class: 'text-muted')
+        }
+        datagrid dgHesaplar (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from IK_Temel.Calisan sort by SicilNo asc,
+          onClick: show page IK_Temel.Calisan_HesapDuzenle(Calisan = $currentObject)
+        ) {
+          column (Attribute: SicilNo, Caption: 'Sicil') {
+            textfilter tfHesapSicil
+          }
+          column (Attribute: Ad, Caption: 'Ad') {
+            textfilter tfHesapAd
+          }
+          column (Attribute: Soyad, Caption: 'Soyad') {
+            textfilter tfHesapSoyad
+          }
+          column (Attribute: Calisan_Account/Name, Caption: 'Kullanıcı hesabı') {
+            textfilter tfHesapHesap
+          }
+          column (Attribute: Aktif, Caption: 'Aktif') {
+            dropdownfilter ddfHesapAktif (emptySelectionCaption: 'Seç')
+          }
+          column (Attribute: SicilNo, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+            linkbutton lbHesapDuzenle (Action: show page IK_Temel.Calisan_HesapDuzenle(Calisan = $currentObject), Icon: 'Atlas_Core.Atlas_Filled.pencil')
+          }
+        }
+      }
+    }
+  }
+};
+
+-- ===================== Erisimler =====================
+grant execute on microflow IK_Temel.ACT_Calisan_HesapKaydet to IK_Temel.HesapYoneticisi;
+grant view on page IK_Temel.Calisan_HesapEslestirme to IK_Temel.HesapYoneticisi;
+grant view on page IK_Temel.Calisan_HesapDuzenle to IK_Temel.HesapYoneticisi;

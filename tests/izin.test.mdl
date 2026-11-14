@@ -1,0 +1,237 @@
+/**
+ * Izin modulu microflow testleri (Faz 1 Parca 1).
+ * SUB_Izin_GunHesapla: hafta sonu, resmi tatil, arife yarim gun, tek gun yarim gun.
+ * SUB_Izin_HakEdilen / SUB_Bakiye_Hesapla: 1 yildan az, 4/7/16 yil kidem, 17 ve 52 yas.
+ * Her test kendi verisini olusturur; varsayilan @cleanup rollback ile geri alinir.
+ * 2031 tarihleri demo resmi tatillerle (2026) cakismasin diye secildi. 2031-01-06 Pazartesi.
+ */
+
+-- ===================== SUB_Izin_GunHesapla =====================
+
+/**
+ * @test Hafta sonu sayilmaz: Cuma-Pazartesi = 2 is gunu
+ * @expect $Gun = 2
+ */
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2031, 1, 3), Bitis = dateTimeUTC(2031, 1, 6), YarimGun = false);
+$Gun = call microflow Izin.SUB_Izin_GunHesapla(IzinTalebi = $Talep);
+/
+
+/**
+ * @test Tam hafta Pazartesi-Pazar = 5 is gunu
+ * @expect $Gun = 5
+ */
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2031, 1, 6), Bitis = dateTimeUTC(2031, 1, 12), YarimGun = false);
+$Gun = call microflow Izin.SUB_Izin_GunHesapla(IzinTalebi = $Talep);
+/
+
+/**
+ * @test Resmi tatil sayilmaz: Pzt-Cuma, Carsamba tatil = 4
+ * @expect $Gun = 4
+ */
+$Tatil = create Izin.ResmiTatil (Tarih = dateTimeUTC(2031, 1, 8), Ad = 'Test tatili', YarimGun = false);
+commit $Tatil;
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2031, 1, 6), Bitis = dateTimeUTC(2031, 1, 10), YarimGun = false);
+$Gun = call microflow Izin.SUB_Izin_GunHesapla(IzinTalebi = $Talep);
+/
+
+/**
+ * @test Arife yarim gun sayilir: Pzt-Cuma, Sali arife = 4,5
+ * @expect $Gun = 4.5
+ */
+$Arife = create Izin.ResmiTatil (Tarih = dateTimeUTC(2031, 1, 7), Ad = 'Test arifesi', YarimGun = true);
+commit $Arife;
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2031, 1, 6), Bitis = dateTimeUTC(2031, 1, 10), YarimGun = false);
+$Gun = call microflow Izin.SUB_Izin_GunHesapla(IzinTalebi = $Talep);
+/
+
+/**
+ * @test Hafta sonuna denk gelen resmi tatil ikinci kez dusulmez: Pzt-Pazar, Cumartesi tatil = 5
+ * @expect $Gun = 5
+ */
+$Tatil = create Izin.ResmiTatil (Tarih = dateTimeUTC(2031, 1, 11), Ad = 'Cumartesi tatili', YarimGun = false);
+commit $Tatil;
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2031, 1, 6), Bitis = dateTimeUTC(2031, 1, 12), YarimGun = false);
+$Gun = call microflow Izin.SUB_Izin_GunHesapla(IzinTalebi = $Talep);
+/
+
+/**
+ * @test Tek gun ve YarimGun = 0,5
+ * @expect $Gun = 0.5
+ */
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2031, 1, 6), Bitis = dateTimeUTC(2031, 1, 6), YarimGun = true);
+$Gun = call microflow Izin.SUB_Izin_GunHesapla(IzinTalebi = $Talep);
+/
+
+/**
+ * @test Tek gun YarimGun ama Cumartesi = 0
+ * @expect $Gun = 0
+ */
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2031, 1, 11), Bitis = dateTimeUTC(2031, 1, 11), YarimGun = true);
+$Gun = call microflow Izin.SUB_Izin_GunHesapla(IzinTalebi = $Talep);
+/
+
+/**
+ * @test Bitis baslangictan once ise 0
+ * @expect $Gun = 0
+ */
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2031, 1, 10), Bitis = dateTimeUTC(2031, 1, 6), YarimGun = false);
+$Gun = call microflow Izin.SUB_Izin_GunHesapla(IzinTalebi = $Talep);
+/
+
+/**
+ * @test Gercek 2026 takvimi (demo veri): 16-20 Mart 2026, 19 Mart arife, 20 Mart bayram = 3,5
+ * @expect $Gun = 3.5
+ */
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 3, 16), Bitis = dateTimeUTC(2026, 3, 20), YarimGun = false);
+$Gun = call microflow Izin.SUB_Izin_GunHesapla(IzinTalebi = $Talep);
+/
+
+-- ===================== SUB_Izin_HakEdilen (referans tarih 30.06.2026) =====================
+
+/**
+ * @test Kidem 1 yildan az: hak 0
+ * @expect $Hak = 0
+ */
+$Hak = call microflow Izin.SUB_Izin_HakEdilen(IseGirisTarihi = dateTimeUTC(2025, 9, 1), DogumTarihi = dateTimeUTC(1990, 1, 1), ReferansTarih = dateTimeUTC(2026, 6, 30));
+/
+
+/**
+ * @test Kidem tam 1 yil: 14 gun
+ * @expect $Hak = 14
+ */
+$Hak = call microflow Izin.SUB_Izin_HakEdilen(IseGirisTarihi = dateTimeUTC(2025, 6, 30), DogumTarihi = dateTimeUTC(1990, 1, 1), ReferansTarih = dateTimeUTC(2026, 6, 30));
+/
+
+/**
+ * @test Kidem 4 yil: 14 gun
+ * @expect $Hak = 14
+ */
+$Hak = call microflow Izin.SUB_Izin_HakEdilen(IseGirisTarihi = dateTimeUTC(2022, 3, 1), DogumTarihi = dateTimeUTC(1990, 1, 1), ReferansTarih = dateTimeUTC(2026, 6, 30));
+/
+
+/**
+ * @test Kidem 7 yil: 20 gun
+ * @expect $Hak = 20
+ */
+$Hak = call microflow Izin.SUB_Izin_HakEdilen(IseGirisTarihi = dateTimeUTC(2019, 3, 1), DogumTarihi = dateTimeUTC(1990, 1, 1), ReferansTarih = dateTimeUTC(2026, 6, 30));
+/
+
+/**
+ * @test Kidem 16 yil: 26 gun
+ * @expect $Hak = 26
+ */
+$Hak = call microflow Izin.SUB_Izin_HakEdilen(IseGirisTarihi = dateTimeUTC(2010, 3, 1), DogumTarihi = dateTimeUTC(1980, 1, 1), ReferansTarih = dateTimeUTC(2026, 6, 30));
+/
+
+/**
+ * @test 17 yas, 2 yil kidem: en az 20 gun
+ * @expect $Hak = 20
+ */
+$Hak = call microflow Izin.SUB_Izin_HakEdilen(IseGirisTarihi = dateTimeUTC(2024, 3, 1), DogumTarihi = dateTimeUTC(2009, 1, 1), ReferansTarih = dateTimeUTC(2026, 6, 30));
+/
+
+/**
+ * @test 52 yas, 3 yil kidem: en az 20 gun
+ * @expect $Hak = 20
+ */
+$Hak = call microflow Izin.SUB_Izin_HakEdilen(IseGirisTarihi = dateTimeUTC(2023, 3, 1), DogumTarihi = dateTimeUTC(1974, 1, 1), ReferansTarih = dateTimeUTC(2026, 6, 30));
+/
+
+/**
+ * @test 52 yas, 16 yil kidem: 26 gun (alt sinir yuksek hakki dusurmez)
+ * @expect $Hak = 26
+ */
+$Hak = call microflow Izin.SUB_Izin_HakEdilen(IseGirisTarihi = dateTimeUTC(2010, 3, 1), DogumTarihi = dateTimeUTC(1974, 1, 1), ReferansTarih = dateTimeUTC(2026, 6, 30));
+/
+
+/**
+ * @test 17 yas ama kidem 1 yildan az: 0 (yas kurali hak dogmadan uygulanmaz)
+ * @expect $Hak = 0
+ */
+$Hak = call microflow Izin.SUB_Izin_HakEdilen(IseGirisTarihi = dateTimeUTC(2026, 1, 1), DogumTarihi = dateTimeUTC(2009, 1, 1), ReferansTarih = dateTimeUTC(2026, 6, 30));
+/
+
+-- ===================== SUB_Bakiye_Hesapla (bu yil, referans = bugun) =====================
+
+/**
+ * @test Bakiye yoksa olusturulur; 4 yil kidem = 14, onayli yillik izin kullanilanda, bekleyen/ucretsiz sayilmaz
+ * @expect $Hak = 14 and $Kullanilan = 3 and $Devreden = 0
+ */
+declare $Bugun DateTime = parseDateTimeUTC(formatDateTime([%CurrentDateTime%], 'yyyy-MM-dd'), 'yyyy-MM-dd');
+declare $Yil Integer = parseInteger(formatDateTime([%CurrentDateTime%], 'yyyy'));
+declare $Subat DateTime = parseDateTimeUTC(toString($Yil) + '-02-02', 'yyyy-MM-dd');
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TST-BKY-1', Ad = 'Test', Soyad = 'Dort', IseGirisTarihi = addYearsUTC(addDaysUTC($Bugun, -10), -4), DogumTarihi = dateTimeUTC(1990, 1, 1));
+commit $Calisan;
+$Yillik = create Izin.IzinTuru (Ad = 'Test yillik', YillikIzinMi = true);
+commit $Yillik;
+$Ucretsiz = create Izin.IzinTuru (Ad = 'Test ucretsiz', YillikIzinMi = false);
+commit $Ucretsiz;
+$Onayli = create Izin.IzinTalebi (Baslangic = $Subat, Bitis = addDaysUTC($Subat, 2), GunSayisi = 3, Durum = Ortak.TalepDurumu.Onaylandi, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Yillik);
+commit $Onayli;
+$Bekleyen = create Izin.IzinTalebi (Baslangic = addDaysUTC($Subat, 7), Bitis = addDaysUTC($Subat, 8), GunSayisi = 2, Durum = Ortak.TalepDurumu.Bekliyor, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Yillik);
+commit $Bekleyen;
+$UcretsizOnayli = create Izin.IzinTalebi (Baslangic = addDaysUTC($Subat, 14), Bitis = addDaysUTC($Subat, 18), GunSayisi = 5, Durum = Ortak.TalepDurumu.Onaylandi, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Ucretsiz);
+commit $UcretsizOnayli;
+$Bakiye = call microflow Izin.SUB_Bakiye_Hesapla(Calisan = $Calisan, Yil = $Yil);
+declare $Hak Decimal = $Bakiye/HakEdilen;
+declare $Kullanilan Decimal = $Bakiye/Kullanilan;
+declare $Devreden Decimal = $Bakiye/Devreden;
+/
+
+/**
+ * @test Ikinci hesaplama yeni bakiye olusturmaz (calisan+yil icin tek kayit)
+ * @expect count($Bakiyeler) = 1
+ */
+declare $Yil Integer = parseInteger(formatDateTime([%CurrentDateTime%], 'yyyy'));
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TST-BKY-2', Ad = 'Test', Soyad = 'Iki', IseGirisTarihi = dateTimeUTC(2015, 1, 1), DogumTarihi = dateTimeUTC(1990, 1, 1));
+commit $Calisan;
+$Bakiye1 = call microflow Izin.SUB_Bakiye_Hesapla(Calisan = $Calisan, Yil = $Yil);
+$Bakiye2 = call microflow Izin.SUB_Bakiye_Hesapla(Calisan = $Calisan, Yil = $Yil);
+retrieve $Bakiyeler from Izin.IzinBakiyesi where [Izin.IzinBakiyesi_Calisan = $Calisan];
+/
+
+/**
+ * @test Kullanilabilir yillik izin = hak + devreden - kullanilan - onay bekleyen (14 + 2 - 3 - 2 = 11)
+ * @expect $Kalan = 11
+ */
+declare $Bugun DateTime = parseDateTimeUTC(formatDateTime([%CurrentDateTime%], 'yyyy-MM-dd'), 'yyyy-MM-dd');
+declare $Yil Integer = parseInteger(formatDateTime([%CurrentDateTime%], 'yyyy'));
+declare $Subat DateTime = parseDateTimeUTC(toString($Yil) + '-02-02', 'yyyy-MM-dd');
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TST-BKY-3', Ad = 'Test', Soyad = 'Uc', IseGirisTarihi = addYearsUTC(addDaysUTC($Bugun, -10), -4), DogumTarihi = dateTimeUTC(1990, 1, 1));
+commit $Calisan;
+$Devir = create Izin.IzinBakiyesi (Yil = $Yil, HakEdilen = 0, Kullanilan = 0, Devreden = 2, Izin.IzinBakiyesi_Calisan = $Calisan);
+commit $Devir;
+$Yillik = create Izin.IzinTuru (Ad = 'Test yillik', YillikIzinMi = true);
+commit $Yillik;
+$Onayli = create Izin.IzinTalebi (Baslangic = $Subat, Bitis = addDaysUTC($Subat, 2), GunSayisi = 3, Durum = Ortak.TalepDurumu.Onaylandi, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Yillik);
+commit $Onayli;
+$Bekleyen = create Izin.IzinTalebi (Baslangic = addDaysUTC($Subat, 7), Bitis = addDaysUTC($Subat, 8), GunSayisi = 2, Durum = Ortak.TalepDurumu.YoneticiOnayladi, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Yillik);
+commit $Bekleyen;
+$Kalan = call microflow Izin.SUB_Izin_KullanilabilirYillik(Calisan = $Calisan, Yil = $Yil, HaricTalep = empty);
+/
+
+/**
+ * @test Bu yil ise giren (1 yildan az kidem) calisanin hakki 0
+ * @expect $Hak = 0
+ */
+declare $Bugun DateTime = parseDateTimeUTC(formatDateTime([%CurrentDateTime%], 'yyyy-MM-dd'), 'yyyy-MM-dd');
+declare $Yil Integer = parseInteger(formatDateTime([%CurrentDateTime%], 'yyyy'));
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TST-BKY-4', Ad = 'Test', Soyad = 'Yeni', IseGirisTarihi = addMonthsUTC($Bugun, -6), DogumTarihi = dateTimeUTC(1990, 1, 1));
+commit $Calisan;
+$Bakiye = call microflow Izin.SUB_Bakiye_Hesapla(Calisan = $Calisan, Yil = $Yil);
+declare $Hak Decimal = $Bakiye/HakEdilen;
+/
+
+-- ===================== SUB_Izin_IKOnayiGerekli =====================
+
+/**
+ * @test Yillik izin 11 gun: IK onayi gerekir; 10 gun: gerekmez
+ * @expect $Uzun and not($Kisa)
+ */
+$Yillik = create Izin.IzinTuru (Ad = 'Test yillik', YillikIzinMi = true, IKOnayiGerekli = false);
+commit $Yillik;
+$UzunTalep = create Izin.IzinTalebi (GunSayisi = 11, Izin.IzinTalebi_IzinTuru = $Yillik);
+$KisaTalep = create Izin.IzinTalebi (GunSayisi = 10, Izin.IzinTalebi_IzinTuru = $Yillik);
+$Uzun = call microflow Izin.SUB_Izin_IKOnayiGerekli(IzinTalebi = $UzunTalep);
+$Kisa = call microflow Izin.SUB_Izin_IKOnayiGerekli(IzinTalebi = $KisaTalep);
+/

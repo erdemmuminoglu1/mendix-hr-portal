@@ -1,0 +1,1056 @@
+mdl 1;
+-- Belge modulu — belge talepleri (calisma belgesi, maas yazisi ...) ve ozluk belgeleri.
+-- Guvenlik (03_guvenlik.mdl): calisan yalnizca kendi taleplerini ve kendi ozluk belgelerini gorur; Belge modulunde
+-- Yonetici rolu yok (yonetici ekibinin belgelerini GOREMEZ). OzelNitelikli belgeler de yalnizca sahibine ve IK'ya
+-- gorunur (calisanin okuma kurali zaten yalnizca kendi kaydi). Durum ve tarih alanlari yalnizca bu microflow'larla degisir.
+
+-- ===================== Denetim ve yetki yardimcilari =====================
+
+/**
+ * Denetim kaydi: belge talebi uzerindeki islemi SUB_Denetim_Kaydet ile yazar (NesneId = Mendix id).
+ * @param $BelgeTalebi Talep
+ * @param $Islem Islem adi
+ */
+create or modify microflow "Belge"."SUB_Belge_TalepDenetle" (
+  $BelgeTalebi: Belge.BelgeTalebi,
+  $Islem: String
+)
+folder 'Denetim'
+begin
+  retrieve $Sahip from $BelgeTalebi/Belge.BelgeTalebi_Calisan;
+  $NesneId = call java action Ortak.JA_NesneId(Nesne = $BelgeTalebi) on error without rollback begin
+    log error node 'Ortak' 'Denetim kaydı için nesne kimliği alınamadı: {1}' with ({1} = $latestError/Message);
+    $DenetimKimliksiz = call microflow Ortak.SUB_Denetim_Kaydet(Islem = $Islem, Nesne = 'Belge talebi ' + $Sahip/SicilNo + ' ' + getCaption($BelgeTalebi/BelgeTuru), NesneId = '');
+    return;
+  end error;
+  $Denetim = call microflow Ortak.SUB_Denetim_Kaydet(Islem = $Islem, Nesne = 'Belge talebi ' + $Sahip/SicilNo + ' ' + getCaption($BelgeTalebi/BelgeTuru), NesneId = $NesneId);
+end;
+
+/**
+ * Denetim kaydi: ozluk belgesi uzerindeki islemi SUB_Denetim_Kaydet ile yazar (NesneId = Mendix id).
+ * @param $OzlukBelgesi Ozluk belgesi
+ * @param $Islem Islem adi
+ */
+create or modify microflow "Belge"."SUB_Ozluk_Denetle" (
+  $OzlukBelgesi: Belge.OzlukBelgesi,
+  $Islem: String
+)
+folder 'Denetim'
+begin
+  retrieve $Sahip from $OzlukBelgesi/Belge.OzlukBelgesi_Calisan;
+  $NesneId = call java action Ortak.JA_NesneId(Nesne = $OzlukBelgesi) on error without rollback begin
+    log error node 'Ortak' 'Denetim kaydı için nesne kimliği alınamadı: {1}' with ({1} = $latestError/Message);
+    $DenetimKimliksiz = call microflow Ortak.SUB_Denetim_Kaydet(Islem = $Islem, Nesne = 'Özlük belgesi ' + $Sahip/SicilNo + ' ' + getCaption($OzlukBelgesi/BelgeTuru) + ' (' + $OzlukBelgesi/Name + ')', NesneId = '');
+    return;
+  end error;
+  $Denetim = call microflow Ortak.SUB_Denetim_Kaydet(Islem = $Islem, Nesne = 'Özlük belgesi ' + $Sahip/SicilNo + ' ' + getCaption($OzlukBelgesi/BelgeTuru) + ' (' + $OzlukBelgesi/Name + ')', NesneId = $NesneId);
+end;
+
+/**
+ * Oturumdaki kullanici belge talebinin sahibi mi.
+ * @param $BelgeTalebi Talep
+ * @returns true ise talep oturumdaki kullanicinin calisan kaydina ait
+ */
+create or modify microflow "Belge"."SUB_Belge_SahibiMi" (
+  $BelgeTalebi: Belge.BelgeTalebi
+)
+returns Boolean
+folder 'Hesaplama'
+begin
+  $Ben = call microflow Ortak.SUB_OturumCalisani();
+  retrieve $Sahip from $BelgeTalebi/Belge.BelgeTalebi_Calisan;
+  return $Ben != empty and $Sahip != empty and $Ben = $Sahip;
+end;
+
+/**
+ * Oturumdaki kullanici ozluk belgesinin sahibi mi.
+ * @param $OzlukBelgesi Ozluk belgesi
+ * @returns true ise belge oturumdaki kullanicinin calisan kaydina ait
+ */
+create or modify microflow "Belge"."SUB_Ozluk_SahibiMi" (
+  $OzlukBelgesi: Belge.OzlukBelgesi
+)
+returns Boolean
+folder 'Hesaplama'
+begin
+  $Ben = call microflow Ortak.SUB_OturumCalisani();
+  retrieve $Sahip from $OzlukBelgesi/Belge.OzlukBelgesi_Calisan;
+  return $Ben != empty and $Sahip != empty and $Ben = $Sahip;
+end;
+
+-- ===================== Dogrulama (VAL_) =====================
+
+/**
+ * Belge talebi dogrulamasi: belge turu secilmis; "Diger" icin aciklama zorunlu.
+ * @param $BelgeTalebi Talep
+ * @returns true ise gecerli
+ */
+create or modify microflow "Belge"."VAL_Belge_Talep" (
+  $BelgeTalebi: Belge.BelgeTalebi
+)
+returns Boolean as $Gecerli
+folder 'Dogrulama'
+begin
+  declare $Gecerli Boolean = true;
+  if $BelgeTalebi/BelgeTuru = empty then
+    set $Gecerli = false;
+    validation feedback $BelgeTalebi/BelgeTuru message 'Belge türünü seçiniz.';
+  elsif $BelgeTalebi/BelgeTuru = Belge.BelgeTuru.Diger and trim($BelgeTalebi/Aciklama) = '' then
+    set $Gecerli = false;
+    validation feedback $BelgeTalebi/Aciklama message '"Diğer" belge türü için hangi belgeye ihtiyacınız olduğunu yazınız.';
+  end if;
+  return $Gecerli;
+end;
+
+/**
+ * Belge talebi ret dogrulamasi: ret gerekcesi zorunlu.
+ * @param $BelgeTalebi Talep
+ * @returns true ise gerekce yazilmis
+ */
+create or modify microflow "Belge"."VAL_Belge_Reddet" (
+  $BelgeTalebi: Belge.BelgeTalebi
+)
+returns Boolean
+folder 'Dogrulama'
+begin
+  if trim($BelgeTalebi/RetGerekcesi) = '' then
+    validation feedback $BelgeTalebi/RetGerekcesi message 'Ret gerekçesini yazınız.';
+    return false;
+  end if;
+  return true;
+end;
+
+/**
+ * Ozluk belgesi yukleme dogrulamasi: dosya secilmis ve belge turu dolu.
+ * @param $OzlukBelgesi Ozluk belgesi
+ * @returns true ise gecerli
+ */
+create or modify microflow "Belge"."VAL_Ozluk_Kaydet" (
+  $OzlukBelgesi: Belge.OzlukBelgesi
+)
+returns Boolean as $Gecerli
+folder 'Dogrulama'
+begin
+  declare $Gecerli Boolean = true;
+  if $OzlukBelgesi/BelgeTuru = empty then
+    set $Gecerli = false;
+    validation feedback $OzlukBelgesi/BelgeTuru message 'Belge türünü seçiniz.';
+  end if;
+  if not($OzlukBelgesi/HasContents) then
+    set $Gecerli = false;
+    show message 'Yüklenecek dosyayı seçiniz.' type Warning;
+  end if;
+  return $Gecerli;
+end;
+
+-- ===================== Islemler (SUB_) =====================
+
+/**
+ * Calisana bagli yeni belge talebi (kaydedilmez; Durum varsayilan Bekliyor).
+ * @param $Calisan Talep sahibi
+ * @returns Yeni talep
+ */
+create or modify microflow "Belge"."SUB_Belge_YeniTalep" (
+  $Calisan: IK_Temel.Calisan
+)
+returns Belge.BelgeTalebi as $Talep
+folder 'Islemler'
+begin
+  $Talep = create Belge.BelgeTalebi (Durum = Belge.BelgeTalepDurumu.Bekliyor, Belge.BelgeTalebi_Calisan = $Calisan);
+  return $Talep;
+end;
+
+/**
+ * Talebi IK'ya gonderir: Durum = Bekliyor, TalepTarihi = simdi.
+ * @param $BelgeTalebi Dogrulanmis talep
+ */
+create or modify microflow "Belge"."SUB_Belge_TalepGonder" (
+  $BelgeTalebi: Belge.BelgeTalebi
+)
+folder 'Islemler'
+begin
+  change $BelgeTalebi (Durum = Belge.BelgeTalepDurumu.Bekliyor, TalepTarihi = [%CurrentDateTime%]) commit refresh;
+end;
+
+/**
+ * Talebe hazir belgeyi baglar: varsa eski hazir belge silinir; Durum = Hazirlandi, HazirlanmaTarihi = simdi;
+ * denetim kaydi.
+ * @param $BelgeTalebi Talep
+ * @param $HazirBelge Icerigi yuklenmis belge
+ */
+create or modify microflow "Belge"."SUB_Belge_Hazirla" (
+  $BelgeTalebi: Belge.BelgeTalebi,
+  $HazirBelge: Belge.HazirBelge
+)
+folder 'Islemler'
+begin
+  retrieve $Eski from $BelgeTalebi/Belge.BelgeTalebi_HazirBelge;
+  commit $HazirBelge;
+  change $BelgeTalebi (
+    Durum = Belge.BelgeTalepDurumu.Hazirlandi,
+    HazirlanmaTarihi = [%CurrentDateTime%],
+    Belge.BelgeTalebi_HazirBelge = $HazirBelge
+  ) commit refresh;
+  if $Eski != empty and $Eski != $HazirBelge then
+    delete $Eski;
+  end if;
+  call microflow Belge.SUB_Belge_TalepDenetle(BelgeTalebi = $BelgeTalebi, Islem = 'Belge talebi hazırlandı');
+end;
+
+/**
+ * Talep teslim edildi: Durum = TeslimEdildi, TeslimTarihi = simdi; denetim kaydi.
+ * @param $BelgeTalebi Talep
+ */
+create or modify microflow "Belge"."SUB_Belge_TeslimEt" (
+  $BelgeTalebi: Belge.BelgeTalebi
+)
+folder 'Islemler'
+begin
+  change $BelgeTalebi (Durum = Belge.BelgeTalepDurumu.TeslimEdildi, TeslimTarihi = [%CurrentDateTime%]) commit refresh;
+  call microflow Belge.SUB_Belge_TalepDenetle(BelgeTalebi = $BelgeTalebi, Islem = 'Belge talebi teslim edildi');
+end;
+
+/**
+ * Talep reddi: Durum = Reddedildi (ret gerekcesi sayfada yazildi); denetim kaydi.
+ * @param $BelgeTalebi Talep
+ */
+create or modify microflow "Belge"."SUB_Belge_Reddet" (
+  $BelgeTalebi: Belge.BelgeTalebi
+)
+folder 'Islemler'
+begin
+  change $BelgeTalebi (Durum = Belge.BelgeTalepDurumu.Reddedildi) commit refresh;
+  call microflow Belge.SUB_Belge_TalepDenetle(BelgeTalebi = $BelgeTalebi, Islem = 'Belge talebi reddedildi');
+end;
+
+/**
+ * Hazir belge indirme kontrolu: talep sahibi veya IK, talep Hazirlandi / TeslimEdildi ve dosya var; denetim kaydi.
+ * @param $BelgeTalebi Talep
+ * @returns Indirilecek hazir belge; indirilemiyorsa empty
+ */
+create or modify microflow "Belge"."SUB_Belge_HazirIndir" (
+  $BelgeTalebi: Belge.BelgeTalebi
+)
+returns Belge.HazirBelge as $Dosya
+folder 'Islemler'
+begin
+  $SahibiMi = call microflow Belge.SUB_Belge_SahibiMi(BelgeTalebi = $BelgeTalebi);
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($SahibiMi) and not($IKMi) then
+    return empty;
+  end if;
+  if $BelgeTalebi/Durum != Belge.BelgeTalepDurumu.Hazirlandi and $BelgeTalebi/Durum != Belge.BelgeTalepDurumu.TeslimEdildi then
+    return empty;
+  end if;
+  retrieve $Dosya from $BelgeTalebi/Belge.BelgeTalebi_HazirBelge;
+  if $Dosya = empty then
+    return empty;
+  end if;
+  call microflow Belge.SUB_Belge_TalepDenetle(BelgeTalebi = $BelgeTalebi, Islem = 'Hazır belge indirildi');
+  return $Dosya;
+end;
+
+/**
+ * Ozluk belgesi indirme kontrolu: sahibi veya IK; denetim kaydi.
+ * @param $OzlukBelgesi Ozluk belgesi
+ * @returns true ise indirilebilir
+ */
+create or modify microflow "Belge"."SUB_Ozluk_Indir" (
+  $OzlukBelgesi: Belge.OzlukBelgesi
+)
+returns Boolean
+folder 'Islemler'
+begin
+  $SahibiMi = call microflow Belge.SUB_Ozluk_SahibiMi(OzlukBelgesi = $OzlukBelgesi);
+  if not($SahibiMi) then
+    $IKMi = call microflow Ortak.SUB_IKMi();
+    if not($IKMi) then
+      return false;
+    end if;
+  end if;
+  call microflow Belge.SUB_Ozluk_Denetle(OzlukBelgesi = $OzlukBelgesi, Islem = 'Özlük belgesi indirildi');
+  return true;
+end;
+
+/**
+ * Bos bir hazir belge (kaydedilmez; IK dosyayi Belge_Hazirla popup'inda secer).
+ * @returns Yeni hazir belge
+ */
+create or modify microflow "Belge"."SUB_Belge_YeniHazirBelge" ()
+returns Belge.HazirBelge as $Dosya
+folder 'Islemler'
+begin
+  $Dosya = create Belge.HazirBelge ();
+  return $Dosya;
+end;
+
+/**
+ * Calisana bagli yeni ozluk belgesi (kaydedilmez).
+ * @param $Calisan Belgenin sahibi
+ * @returns Yeni ozluk belgesi
+ */
+create or modify microflow "Belge"."SUB_Ozluk_Yeni" (
+  $Calisan: IK_Temel.Calisan
+)
+returns Belge.OzlukBelgesi as $Belge
+folder 'Islemler'
+begin
+  $Belge = create Belge.OzlukBelgesi (OzelNitelikli = false, Belge.OzlukBelgesi_Calisan = $Calisan);
+  return $Belge;
+end;
+
+/**
+ * Ozluk belgesini kaydeder; denetim kaydi.
+ * @param $OzlukBelgesi Dogrulanmis ozluk belgesi
+ */
+create or modify microflow "Belge"."SUB_Ozluk_Kaydet" (
+  $OzlukBelgesi: Belge.OzlukBelgesi
+)
+folder 'Islemler'
+begin
+  commit $OzlukBelgesi refresh;
+  call microflow Belge.SUB_Ozluk_Denetle(OzlukBelgesi = $OzlukBelgesi, Islem = 'Özlük belgesi yüklendi');
+end;
+
+/**
+ * Ozluk belgesini siler; denetim kaydi.
+ * @param $OzlukBelgesi Ozluk belgesi
+ */
+create or modify microflow "Belge"."SUB_Ozluk_Sil" (
+  $OzlukBelgesi: Belge.OzlukBelgesi
+)
+folder 'Islemler'
+begin
+  call microflow Belge.SUB_Ozluk_Denetle(OzlukBelgesi = $OzlukBelgesi, Islem = 'Özlük belgesi silindi');
+  delete $OzlukBelgesi refresh;
+end;
+
+-- ===================== Sayfa butonlari (ACT_) ve sayfalar: calisan =====================
+
+/**
+ * Belge talebi gonder (Belge_Talep popup): yalnizca talep sahibi, yeni (kaydedilmemis) talep.
+ * @param $BelgeTalebi Talep
+ */
+create or modify microflow "Belge"."ACT_Belge_TalepGonder" (
+  $BelgeTalebi: Belge.BelgeTalebi
+)
+folder 'Islemler'
+begin
+  $SahibiMi = call microflow Belge.SUB_Belge_SahibiMi(BelgeTalebi = $BelgeTalebi);
+  if not($SahibiMi) then
+    show message 'Bu talebi yalnızca talep sahibi gönderebilir.' type Error;
+    return;
+  end if;
+  if $BelgeTalebi/TalepTarihi != empty then
+    show message 'Bu talep zaten gönderilmiş.' type Error;
+    return;
+  end if;
+  $Gecerli = call microflow Belge.VAL_Belge_Talep(BelgeTalebi = $BelgeTalebi);
+  if not($Gecerli) then
+    return;
+  end if;
+  call microflow Belge.SUB_Belge_TalepGonder(BelgeTalebi = $BelgeTalebi);
+  close page;
+  show message 'Belge talebiniz İK''ya iletildi.' type Information;
+end;
+
+/** Belge talebi formu (popup). */
+create or modify page "Belge"."Belge_Talep" folder 'Sayfa' (
+  Title: 'Belge talebi',
+  Layout: Atlas_Core.PopupLayout,
+  PopupResizable: true,
+  PopupCloseAction: btnTalepVazgec,
+  Params: ( $BelgeTalebi: Belge.BelgeTalebi )
+) {
+  layoutgrid lgBelgeTalep {
+    row {
+      column (DesktopWidth: AutoFill) {
+        dataview dvBelgeTalep (DataSource: $BelgeTalebi) {
+          combobox cbBelgeTuru (Label: 'Belge türü', Attribute: BelgeTuru)
+          textarea taBelgeAciklama (Label: 'Açıklama', Attribute: Aciklama, NumberOfLines: 3)
+          dynamictext txtBelgeTalepNot (
+            Content: 'Belgeyi hangi kuruma vereceğinizi veya özel bir ihtiyacınızı açıklamaya yazabilirsiniz. Hazırlandığında Belgelerim sayfasından indirebilirsiniz.',
+            Class: 'text-muted'
+          )
+          footer {
+            actionbutton btnTalepGonder (
+              Caption: 'Gönder',
+              Action: call microflow Belge.ACT_Belge_TalepGonder(BelgeTalebi = $BelgeTalebi),
+              ButtonStyle: Primary
+            )
+            actionbutton btnTalepVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Yeni belge talebi: oturumdaki calisana bagli talep olusturur ve Belge_Talep popup'ini acar. */
+create or modify microflow "Belge"."ACT_Belge_Yeni" ()
+folder 'Islemler'
+begin
+  $Ben = call microflow Ortak.SUB_OturumCalisani();
+  if $Ben = empty then
+    show message 'Kullanıcınız bir çalışan kaydına bağlı değil; belge talebi oluşturamazsınız. İK ile iletişime geçiniz.' type Error;
+    return;
+  end if;
+  $Talep = call microflow Belge.SUB_Belge_YeniTalep(Calisan = $Ben);
+  show page Belge.Belge_Talep (BelgeTalebi = $Talep);
+end;
+
+/**
+ * Hazir belgeyi indir (talep sahibi veya IK).
+ * @param $BelgeTalebi Talep
+ */
+create or modify microflow "Belge"."ACT_Belge_HazirIndir" (
+  $BelgeTalebi: Belge.BelgeTalebi
+)
+folder 'Islemler'
+begin
+  $Dosya = call microflow Belge.SUB_Belge_HazirIndir(BelgeTalebi = $BelgeTalebi);
+  if $Dosya = empty then
+    show message 'Bu talebin indirilebilir bir belgesi yok.' type Warning;
+    return;
+  end if;
+  download file $Dosya;
+end;
+
+/**
+ * Ozluk belgesini indir (sahibi veya IK).
+ * @param $OzlukBelgesi Ozluk belgesi
+ */
+create or modify microflow "Belge"."ACT_Ozluk_Indir" (
+  $OzlukBelgesi: Belge.OzlukBelgesi
+)
+folder 'Islemler'
+begin
+  $Izinli = call microflow Belge.SUB_Ozluk_Indir(OzlukBelgesi = $OzlukBelgesi);
+  if not($Izinli) then
+    show message 'Bu belgeyi indirme yetkiniz yok.' type Error;
+    return;
+  end if;
+  download file $OzlukBelgesi;
+end;
+
+/** Calisanin belgeleri: (1) belge talepleri, (2) IK'nin yukledigi ozluk belgeleri. */
+create or modify page "Belge"."Belgelerim" folder 'Sayfa' (
+  Title: 'Belgelerim',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'belgelerim'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnBelgeBaslik (Class: 'pageheader') {
+          dynamictext txtBelgeBaslik (Content: 'Belgelerim', RenderMode: H2, Class: 'pageheader-title')
+        }
+        tabcontainer tcBelgelerim {
+          tabpage tpTaleplerim (Caption: 'Belge taleplerim') {
+            actionbutton btnBelgeYeni (
+              Caption: 'Yeni belge talebi',
+              Action: call microflow Belge.ACT_Belge_Yeni,
+              ButtonStyle: Primary,
+              Icon: 'Atlas_Core.Atlas_Filled.add',
+              DesignProperties: ('Spacing': ('margin-top': 'M', 'margin-bottom': 'M'))
+            )
+            datagrid dgBelgeTaleplerim (
+              Pagination: loadMore,
+              LoadMoreButtonCaption: 'Daha fazla göster',
+              Class: 'hide-phone',
+              DataSource: database from Belge.BelgeTalebi where [Belge.BelgeTalebi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'] sort by TalepTarihi desc
+            ) {
+              column (Attribute: BelgeTuru, Caption: 'Belge türü')
+              column (Caption: 'Talep tarihi', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = TalepTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+              column (Attribute: Aciklama, Caption: 'Açıklama')
+              column (Attribute: Durum, Caption: 'Durum', ShowContentAs: customContent) {
+                dynamictext txtBelgeDurum (
+                  Content: '{1}',
+                  ContentParams: ({1} = Durum),
+                  DynamicClasses: 'badge ' + (if $currentObject/Durum = Belge.BelgeTalepDurumu.TeslimEdildi then 'label-success' else if $currentObject/Durum = Belge.BelgeTalepDurumu.Reddedildi then 'label-danger' else if $currentObject/Durum = Belge.BelgeTalepDurumu.Hazirlandi then 'label-info' else 'label-warning')
+                )
+                dynamictext txtBelgeRet (
+                  Content: '{1}',
+                  ContentParams: ({1} = RetGerekcesi),
+                  Class: 'text-danger',
+                  Visible: $currentObject/Durum = Belge.BelgeTalepDurumu.Reddedildi
+                )
+                dropdownfilter ddfBelgeDurum
+              }
+              column (Attribute: Durum, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+                actionbutton btnBelgeIndir (
+                  Caption: 'İndir',
+                  Action: call microflow Belge.ACT_Belge_HazirIndir(BelgeTalebi = $currentObject),
+                  ButtonStyle: Primary,
+                  Icon: 'Atlas_Core.Atlas_Filled.cloud-download',
+                  Visible: $currentObject/Durum = Belge.BelgeTalepDurumu.Hazirlandi or $currentObject/Durum = Belge.BelgeTalepDurumu.TeslimEdildi
+                )
+              }
+            }
+            listview lvBelgeTaleplerimMobil (
+              DataSource: database from Belge.BelgeTalebi where [Belge.BelgeTalebi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'] sort by TalepTarihi desc,
+              Class: 'hide-tablet hide-desktop'
+            ) {
+              container ctnBelgeMobilKart (Class: 'card', DesignProperties: ('Spacing': ('margin-bottom': 'S'))) {
+                dynamictext txtBelgeMobilTur (Content: '{1}', ContentParams: ({1} = BelgeTuru), RenderMode: H5)
+                container ctnBelgeMobilTarih (DesignProperties: ('Spacing': ('margin-bottom': 'S'))) {
+                  dynamictext txtBelgeMobilTarih (Content: 'Talep: {1}', ContentParams: ({1} = TalepTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+                }
+                dynamictext txtBelgeMobilDurum (
+                  Content: '{1}',
+                  ContentParams: ({1} = Durum),
+                  DynamicClasses: 'badge ' + (if $currentObject/Durum = Belge.BelgeTalepDurumu.TeslimEdildi then 'label-success' else if $currentObject/Durum = Belge.BelgeTalepDurumu.Reddedildi then 'label-danger' else if $currentObject/Durum = Belge.BelgeTalepDurumu.Hazirlandi then 'label-info' else 'label-warning')
+                )
+                actionbutton btnBelgeMobilIndir (
+                  Caption: 'İndir',
+                  Action: call microflow Belge.ACT_Belge_HazirIndir(BelgeTalebi = $currentObject),
+                  ButtonStyle: Primary,
+                  Icon: 'Atlas_Core.Atlas_Filled.cloud-download',
+                  Visible: $currentObject/Durum = Belge.BelgeTalepDurumu.Hazirlandi or $currentObject/Durum = Belge.BelgeTalepDurumu.TeslimEdildi,
+                  DesignProperties: ('Spacing': ('margin-left': 'S'))
+                )
+              }
+            }
+          }
+          tabpage tpOzlukBelgelerim (Caption: 'Özlük belgelerim') {
+            dynamictext txtOzlukNot (
+              Content: 'İK''nın özlük dosyanıza eklediği belgeler. Bu belgeleri yalnızca siz ve İK görebilir.',
+              Class: 'text-muted',
+              DesignProperties: ('Spacing': ('margin-top': 'M', 'margin-bottom': 'M'))
+            )
+            datagrid dgOzlukBelgelerim (
+              Pagination: loadMore,
+              LoadMoreButtonCaption: 'Daha fazla göster',
+              Class: 'hide-phone',
+              DataSource: database from Belge.OzlukBelgesi where [Belge.OzlukBelgesi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'] sort by BelgeTuru asc
+            ) {
+              column (Attribute: BelgeTuru, Caption: 'Belge türü', ShowContentAs: customContent) {
+                dynamictext txtOzlukTur (Content: '{1}', ContentParams: ({1} = BelgeTuru))
+                dynamictext txtOzlukOzel (
+                  Content: 'Özel nitelikli',
+                  Class: 'badge label-warning',
+                  Visible: $currentObject/OzelNitelikli,
+                  DesignProperties: ('Spacing': ('margin-left': 'S'))
+                )
+              }
+              column (Attribute: Name, Caption: 'Dosya')
+              column (Caption: 'Geçerlilik', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = GecerlilikTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+              column (Attribute: Name, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+                actionbutton btnOzlukIndir (
+                  Caption: 'İndir',
+                  Action: call microflow Belge.ACT_Ozluk_Indir(OzlukBelgesi = $currentObject),
+                  ButtonStyle: Primary,
+                  Icon: 'Atlas_Core.Atlas_Filled.cloud-download'
+                )
+              }
+            }
+            listview lvOzlukMobil (
+              DataSource: database from Belge.OzlukBelgesi where [Belge.OzlukBelgesi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'] sort by BelgeTuru asc,
+              Class: 'hide-tablet hide-desktop'
+            ) {
+              container ctnOzlukMobilKart (Class: 'card', DesignProperties: ('Spacing': ('margin-bottom': 'S'))) {
+                dynamictext txtOzlukMobilTur (Content: '{1}', ContentParams: ({1} = BelgeTuru), RenderMode: H5)
+                dynamictext txtOzlukMobilDosya (Content: '{1}', ContentParams: ({1} = Name), Class: 'text-muted')
+                actionbutton btnOzlukMobilIndir (
+                  Caption: 'İndir',
+                  Action: call microflow Belge.ACT_Ozluk_Indir(OzlukBelgesi = $currentObject),
+                  ButtonStyle: Primary,
+                  Icon: 'Atlas_Core.Atlas_Filled.cloud-download',
+                  DesignProperties: ('Spacing': ('margin-top': 'S'))
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+};
+
+-- ===================== IK: belge talebi yonetimi =====================
+
+/**
+ * Hazirla (Belge_Hazirla popup): yalnizca IK, talep Bekliyor veya Hazirlandi (dosyayi degistirme); dosya zorunlu.
+ * @param $BelgeTalebi Talep
+ * @param $HazirBelge Yuklenen dosya
+ */
+create or modify microflow "Belge"."ACT_Belge_Hazirla" (
+  $BelgeTalebi: Belge.BelgeTalebi,
+  $HazirBelge: Belge.HazirBelge
+)
+folder 'Islemler'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($IKMi) then
+    show message 'Bu işlem için İK yetkisi gerekir.' type Error;
+    return;
+  end if;
+  if $BelgeTalebi/Durum != Belge.BelgeTalepDurumu.Bekliyor and $BelgeTalebi/Durum != Belge.BelgeTalepDurumu.Hazirlandi then
+    show message 'Yalnızca bekleyen veya hazırlanmış talepler için belge yüklenebilir.' type Error;
+    return;
+  end if;
+  if not($HazirBelge/HasContents) then
+    show message 'Hazırlanan belgenin dosyasını seçiniz.' type Warning;
+    return;
+  end if;
+  call microflow Belge.SUB_Belge_Hazirla(BelgeTalebi = $BelgeTalebi, HazirBelge = $HazirBelge);
+  close page;
+  show message 'Belge hazırlandı; çalışan Belgelerim sayfasından indirebilir.' type Information;
+end;
+
+/** Hazir belge yukleme (IK, popup). */
+create or modify page "Belge"."Belge_Hazirla" folder 'Sayfa/IK' (
+  Title: 'Belgeyi hazırla',
+  Layout: Atlas_Core.PopupLayout,
+  PopupResizable: true,
+  PopupCloseAction: btnHazirlaVazgec,
+  Params: ( $BelgeTalebi: Belge.BelgeTalebi, $HazirBelge: Belge.HazirBelge )
+) {
+  layoutgrid lgHazirla {
+    row {
+      column (DesktopWidth: AutoFill) {
+        dataview dvHazirlaTalep (DataSource: $BelgeTalebi, Editable: Never, ReadOnlyStyle: Text) {
+          dynamictext txtHazirlaTur (Content: '{1}', ContentParams: ({1} = BelgeTuru), RenderMode: H4)
+          dataview dvHazirlaCalisan (DataSource: $currentObject/Belge.BelgeTalebi_Calisan) {
+            dynamictext txtHazirlaCalisan (Content: 'Çalışan: {1} {2} ({3})', ContentParams: ({1} = Ad, {2} = Soyad, {3} = SicilNo))
+          }
+          container ctnHazirlaAciklama (Visible: $currentObject/Aciklama != empty and trim($currentObject/Aciklama) != '', DesignProperties: ('Spacing': ('margin-bottom': 'S'))) {
+            dynamictext txtHazirlaAciklama (Content: 'Açıklama: {1}', ContentParams: ({1} = Aciklama))
+          }
+        }
+        dataview dvHazirBelge (DataSource: $HazirBelge) {
+          filemanager fmHazirBelge (Label: 'Belge dosyası', Type: Upload, MaxFileSize: 20)
+          footer {
+            actionbutton btnHazirlaKaydet (
+              Caption: 'Hazırlandı',
+              Action: call microflow Belge.ACT_Belge_Hazirla(BelgeTalebi = $BelgeTalebi, HazirBelge = $HazirBelge),
+              ButtonStyle: Primary
+            )
+            actionbutton btnHazirlaVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
+          }
+        }
+      }
+    }
+  }
+};
+
+/**
+ * Hazirla: talep icin yeni (kaydedilmemis) bir hazir belge olusturur ve Belge_Hazirla popup'ini acar.
+ * @param $BelgeTalebi Talep
+ */
+create or modify microflow "Belge"."ACT_Belge_HazirlaBaslat" (
+  $BelgeTalebi: Belge.BelgeTalebi
+)
+folder 'Islemler'
+begin
+  $Dosya = call microflow Belge.SUB_Belge_YeniHazirBelge();
+  show page Belge.Belge_Hazirla (BelgeTalebi = $BelgeTalebi, HazirBelge = $Dosya);
+end;
+
+/**
+ * Teslim edildi: yalnizca IK, talep Hazirlandi.
+ * @param $BelgeTalebi Talep
+ */
+create or modify microflow "Belge"."ACT_Belge_TeslimEt" (
+  $BelgeTalebi: Belge.BelgeTalebi
+)
+folder 'Islemler'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($IKMi) then
+    show message 'Bu işlem için İK yetkisi gerekir.' type Error;
+    return;
+  end if;
+  if $BelgeTalebi/Durum != Belge.BelgeTalepDurumu.Hazirlandi then
+    show message 'Yalnızca hazırlanmış talepler teslim edildi olarak işaretlenebilir.' type Error;
+    return;
+  end if;
+  call microflow Belge.SUB_Belge_TeslimEt(BelgeTalebi = $BelgeTalebi);
+  show message 'Talep teslim edildi olarak işaretlendi.' type Information;
+end;
+
+/**
+ * Reddet (Belge_Reddet popup): yalnizca IK, talep Bekliyor; ret gerekcesi zorunlu.
+ * @param $BelgeTalebi Talep (RetGerekcesi doldurulmus)
+ */
+create or modify microflow "Belge"."ACT_Belge_Reddet" (
+  $BelgeTalebi: Belge.BelgeTalebi
+)
+folder 'Islemler'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($IKMi) then
+    show message 'Bu işlem için İK yetkisi gerekir.' type Error;
+    return;
+  end if;
+  if $BelgeTalebi/Durum != Belge.BelgeTalepDurumu.Bekliyor then
+    show message 'Yalnızca bekleyen talepler reddedilebilir.' type Error;
+    return;
+  end if;
+  $Gecerli = call microflow Belge.VAL_Belge_Reddet(BelgeTalebi = $BelgeTalebi);
+  if not($Gecerli) then
+    return;
+  end if;
+  call microflow Belge.SUB_Belge_Reddet(BelgeTalebi = $BelgeTalebi);
+  close page;
+  show message 'Talep reddedildi.' type Information;
+end;
+
+/** Belge talebi ret gerekcesi (IK, popup). */
+create or modify page "Belge"."Belge_Reddet" folder 'Sayfa/IK' (
+  Title: 'Belge talebini reddet',
+  Layout: Atlas_Core.PopupLayout,
+  PopupResizable: true,
+  PopupCloseAction: btnBelgeRetVazgec,
+  Params: ( $BelgeTalebi: Belge.BelgeTalebi )
+) {
+  layoutgrid lgBelgeRet {
+    row {
+      column (DesktopWidth: AutoFill) {
+        dataview dvBelgeRet (DataSource: $BelgeTalebi) {
+          textarea taBelgeRetGerekcesi (Label: 'Ret gerekçesi', Attribute: RetGerekcesi, NumberOfLines: 4)
+          footer {
+            actionbutton btnBelgeRetOnay (
+              Caption: 'Reddet',
+              Action: call microflow Belge.ACT_Belge_Reddet(BelgeTalebi = $BelgeTalebi),
+              ButtonStyle: Danger
+            )
+            actionbutton btnBelgeRetVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Belge talepleri (IK): bekleyenler (hazirla / reddet), hazirlananlar (teslim edildi), tumu. */
+create or modify page "Belge"."Belge_TalepYonetimi" folder 'Sayfa/IK' (
+  Title: 'Belge talepleri',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'belge-talepleri'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnYonetimBaslik (Class: 'pageheader') {
+          dynamictext txtYonetimBaslik (Content: 'Belge talepleri', RenderMode: H2, Class: 'pageheader-title')
+        }
+        tabcontainer tcBelgeTalepleri {
+          tabpage tpBekleyen (Caption: 'Bekleyen') {
+            datagrid dgBekleyen (
+              Pagination: loadMore,
+              LoadMoreButtonCaption: 'Daha fazla göster',
+              DataSource: database from Belge.BelgeTalebi where [Durum = 'Bekliyor'] sort by TalepTarihi asc
+            ) {
+              column (Attribute: BelgeTalebi_Calisan/SicilNo, Caption: 'Sicil') {
+                textfilter tfBekleyenSicil
+              }
+              column (Attribute: BelgeTalebi_Calisan/Ad, Caption: 'Ad')
+              column (Attribute: BelgeTalebi_Calisan/Soyad, Caption: 'Soyad')
+              column (Attribute: BelgeTuru, Caption: 'Belge türü') {
+                dropdownfilter ddfBekleyenTur
+              }
+              column (Attribute: TalepTarihi, Caption: 'Talep tarihi', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = TalepTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy HH:mm')))
+              column (Attribute: Aciklama, Caption: 'Açıklama')
+              column (Attribute: Durum, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+                actionbutton btnBekleyenHazirla (
+                  Caption: 'Hazırla',
+                  Action: call microflow Belge.ACT_Belge_HazirlaBaslat(BelgeTalebi = $currentObject),
+                  ButtonStyle: Primary
+                )
+                actionbutton btnBekleyenOtomatik (
+                  Caption: 'Otomatik hazırla',
+                  Action: call microflow Belge.ACT_Belge_OtomatikHazirla(BelgeTalebi = $currentObject),
+                  ButtonStyle: Success,
+                  Visible: $currentObject/BelgeTuru = Belge.BelgeTuru.CalismaBelgesi,
+                  DesignProperties: ('Spacing': ('margin-left': 'S'))
+                )
+                actionbutton btnBekleyenReddet (
+                  Caption: 'Reddet',
+                  Action: show page Belge.Belge_Reddet(BelgeTalebi = $currentObject),
+                  ButtonStyle: Danger,
+                  DesignProperties: ('Spacing': ('margin-left': 'S'))
+                )
+              }
+            }
+          }
+          tabpage tpHazirlanan (Caption: 'Hazırlanan') {
+            datagrid dgHazirlanan (
+              Pagination: loadMore,
+              LoadMoreButtonCaption: 'Daha fazla göster',
+              DataSource: database from Belge.BelgeTalebi where [Durum = 'Hazirlandi'] sort by HazirlanmaTarihi asc
+            ) {
+              column (Attribute: BelgeTalebi_Calisan/SicilNo, Caption: 'Sicil') {
+                textfilter tfHazirlananSicil
+              }
+              column (Attribute: BelgeTalebi_Calisan/Ad, Caption: 'Ad')
+              column (Attribute: BelgeTalebi_Calisan/Soyad, Caption: 'Soyad')
+              column (Attribute: BelgeTuru, Caption: 'Belge türü')
+              column (Attribute: HazirlanmaTarihi, Caption: 'Hazırlanma', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = HazirlanmaTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy HH:mm')))
+              column (Attribute: Durum, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+                linkbutton lbHazirlananIndir (
+                  Caption: 'İndir',
+                  Action: call microflow Belge.ACT_Belge_HazirIndir(BelgeTalebi = $currentObject)
+                )
+                linkbutton lbHazirlananDegistir (
+                  Caption: 'Dosyayı değiştir',
+                  Action: call microflow Belge.ACT_Belge_HazirlaBaslat(BelgeTalebi = $currentObject),
+                  DesignProperties: ('Spacing': ('margin-left': 'S'))
+                )
+                actionbutton btnHazirlananTeslim (
+                  Caption: 'Teslim edildi',
+                  Action: call microflow Belge.ACT_Belge_TeslimEt(BelgeTalebi = $currentObject),
+                  ButtonStyle: Success,
+                  DesignProperties: ('Spacing': ('margin-left': 'S'))
+                )
+              }
+            }
+          }
+          tabpage tpTumTalepler (Caption: 'Tümü') {
+            datagrid dgTumBelgeTalepleri (
+              Pagination: loadMore,
+              LoadMoreButtonCaption: 'Daha fazla göster',
+              DataSource: database from Belge.BelgeTalebi sort by TalepTarihi desc
+            ) {
+              column (Attribute: BelgeTalebi_Calisan/SicilNo, Caption: 'Sicil') {
+                textfilter tfTumBelgeSicil
+              }
+              column (Attribute: BelgeTalebi_Calisan/Ad, Caption: 'Ad') {
+                textfilter tfTumBelgeAd
+              }
+              column (Attribute: BelgeTalebi_Calisan/Soyad, Caption: 'Soyad') {
+                textfilter tfTumBelgeSoyad
+              }
+              column (Attribute: BelgeTuru, Caption: 'Belge türü') {
+                dropdownfilter ddfTumBelgeTur
+              }
+              column (Attribute: TalepTarihi, Caption: 'Talep tarihi', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = TalepTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy'))) {
+                datefilter dfTumBelgeTarih
+              }
+              column (Attribute: Durum, Caption: 'Durum', ShowContentAs: customContent) {
+                dynamictext txtTumBelgeDurum (
+                  Content: '{1}',
+                  ContentParams: ({1} = Durum),
+                  DynamicClasses: 'badge ' + (if $currentObject/Durum = Belge.BelgeTalepDurumu.TeslimEdildi then 'label-success' else if $currentObject/Durum = Belge.BelgeTalepDurumu.Reddedildi then 'label-danger' else if $currentObject/Durum = Belge.BelgeTalepDurumu.Hazirlandi then 'label-info' else 'label-warning')
+                )
+                dropdownfilter ddfTumBelgeDurum
+              }
+              column (Attribute: RetGerekcesi, Caption: 'Ret gerekçesi')
+            }
+          }
+        }
+      }
+    }
+  }
+};
+
+-- ===================== IK: ozluk belgeleri =====================
+
+/**
+ * Ozluk belgesini kaydet (OzlukBelgesi_Yukle popup): yalnizca IK; tur ve dosya zorunlu.
+ * @param $OzlukBelgesi Ozluk belgesi
+ */
+create or modify microflow "Belge"."ACT_Ozluk_Kaydet" (
+  $OzlukBelgesi: Belge.OzlukBelgesi
+)
+folder 'Islemler'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($IKMi) then
+    show message 'Bu işlem için İK yetkisi gerekir.' type Error;
+    return;
+  end if;
+  $Gecerli = call microflow Belge.VAL_Ozluk_Kaydet(OzlukBelgesi = $OzlukBelgesi);
+  if not($Gecerli) then
+    return;
+  end if;
+  call microflow Belge.SUB_Ozluk_Kaydet(OzlukBelgesi = $OzlukBelgesi);
+  close page;
+  show message 'Özlük belgesi kaydedildi.' type Information;
+end;
+
+/** Ozluk belgesi yukle / duzenle (IK, popup). */
+create or modify page "Belge"."OzlukBelgesi_Yukle" folder 'Sayfa/IK' (
+  Title: 'Özlük belgesi',
+  Layout: Atlas_Core.PopupLayout,
+  PopupResizable: true,
+  PopupCloseAction: btnOzlukVazgec,
+  Params: ( $OzlukBelgesi: Belge.OzlukBelgesi )
+) {
+  layoutgrid lgOzlukYukle {
+    row {
+      column (DesktopWidth: AutoFill) {
+        dataview dvOzlukYukle (DataSource: $OzlukBelgesi) {
+          dataview dvOzlukCalisan (DataSource: $currentObject/Belge.OzlukBelgesi_Calisan, Editable: Never) {
+            dynamictext txtOzlukCalisan (Content: '{1} {2} ({3})', ContentParams: ({1} = Ad, {2} = Soyad, {3} = SicilNo), RenderMode: H4)
+          }
+          combobox cbOzlukTur (Label: 'Belge türü', Attribute: BelgeTuru)
+          checkbox chkOzlukOzel (Label: 'Özel nitelikli kişisel veri (KVKK md. 6)', Attribute: OzelNitelikli)
+          datepicker dpOzlukGecerlilik (Label: 'Geçerlilik tarihi', Attribute: GecerlilikTarihi)
+          filemanager fmOzluk (Label: 'Dosya', Type: Upload, MaxFileSize: 20)
+          footer {
+            actionbutton btnOzlukKaydet (
+              Caption: 'Kaydet',
+              Action: call microflow Belge.ACT_Ozluk_Kaydet(OzlukBelgesi = $OzlukBelgesi),
+              ButtonStyle: Primary
+            )
+            actionbutton btnOzlukVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
+          }
+        }
+      }
+    }
+  }
+};
+
+/**
+ * Belge yukle: calisana bagli yeni ozluk belgesi olusturur ve OzlukBelgesi_Yukle popup'ini acar.
+ * @param $Calisan Belgenin sahibi
+ */
+create or modify microflow "Belge"."ACT_Ozluk_YeniBaslat" (
+  $Calisan: IK_Temel.Calisan
+)
+folder 'Islemler'
+begin
+  $Belge = call microflow Belge.SUB_Ozluk_Yeni(Calisan = $Calisan);
+  show page Belge.OzlukBelgesi_Yukle (OzlukBelgesi = $Belge);
+end;
+
+/**
+ * Ozluk belgesi sil (IK, onayli).
+ * @param $OzlukBelgesi Ozluk belgesi
+ */
+create or modify microflow "Belge"."ACT_Ozluk_Sil" (
+  $OzlukBelgesi: Belge.OzlukBelgesi
+)
+folder 'Islemler'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($IKMi) then
+    show message 'Bu işlem için İK yetkisi gerekir.' type Error;
+    return;
+  end if;
+  call microflow Belge.SUB_Ozluk_Sil(OzlukBelgesi = $OzlukBelgesi);
+  show message 'Özlük belgesi silindi.' type Information;
+end;
+
+/** Bir calisanin ozluk belgeleri (IK): listele, yukle, indir, sil. */
+create or modify page "Belge"."OzlukBelgesi_Calisan" folder 'Sayfa/IK' (
+  Title: 'Özlük belgeleri',
+  Layout: Atlas_Core.Atlas_Default,
+  Params: ( $Calisan: IK_Temel.Calisan )
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        dataview dvOzlukCalisanBaslik (DataSource: $Calisan, Editable: Never) {
+          container ctnOzlukCalisanBaslik (Class: 'pageheader') {
+            dynamictext txtOzlukCalisanBaslik (Content: 'Özlük belgeleri – {1} {2} ({3})', ContentParams: ({1} = Ad, {2} = Soyad, {3} = SicilNo), RenderMode: H2, Class: 'pageheader-title')
+          }
+          actionbutton btnOzlukYeni (
+            Caption: 'Belge yükle',
+            Action: call microflow Belge.ACT_Ozluk_YeniBaslat(Calisan = $Calisan),
+            ButtonStyle: Primary,
+            Icon: 'Atlas_Core.Atlas_Filled.cloud-upload',
+            DesignProperties: ('Spacing': ('margin-bottom': 'M'))
+          )
+        }
+        datagrid dgOzlukCalisan (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from Belge.OzlukBelgesi where [Belge.OzlukBelgesi_Calisan = $Calisan] sort by BelgeTuru asc
+        ) {
+          column (Attribute: BelgeTuru, Caption: 'Belge türü') {
+            dropdownfilter ddfOzlukTur
+          }
+          column (Attribute: Name, Caption: 'Dosya')
+          column (Attribute: OzelNitelikli, Caption: 'Özel nitelikli') {
+            dropdownfilter ddfOzlukOzel
+          }
+          column (Attribute: GecerlilikTarihi, Caption: 'Geçerlilik', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = GecerlilikTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+          column (Attribute: Name, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+            linkbutton lbOzlukIndir (
+              Action: call microflow Belge.ACT_Ozluk_Indir(OzlukBelgesi = $currentObject),
+              Icon: 'Atlas_Core.Atlas_Filled.cloud-download'
+            )
+            linkbutton lbOzlukDuzenle (
+              Action: show page Belge.OzlukBelgesi_Yukle(OzlukBelgesi = $currentObject),
+              Icon: 'Atlas_Core.Atlas_Filled.pencil',
+              DesignProperties: ('Spacing': ('margin-left': 'M'))
+            )
+            linkbutton lbOzlukSil (
+              Action: call microflow Belge.ACT_Ozluk_Sil(OzlukBelgesi = $currentObject) with (
+                Confirmation: 'Bu özlük belgesini silmek istiyor musunuz?', ProceedCaption: 'Sil', CancelCaption: 'Vazgeç'),
+              Icon: 'Atlas_Core.Atlas_Filled.trash-can',
+              DesignProperties: ('Spacing': ('margin-left': 'M'))
+            )
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Ozluk belgesi yonetimi (IK): calisan sec. */
+create or modify page "Belge"."OzlukBelgesi_Yonetimi" folder 'Sayfa/IK' (
+  Title: 'Özlük belgeleri',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'ozluk-belgeleri'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnOzlukYonetimBaslik (Class: 'pageheader') {
+          dynamictext txtOzlukYonetimBaslik (Content: 'Özlük belgeleri', RenderMode: H2, Class: 'pageheader-title')
+          dynamictext txtOzlukYonetimAlt (Content: 'Belgelerini görmek veya belge yüklemek için çalışanı seçin.', Class: 'text-muted')
+        }
+        datagrid dgOzlukCalisanlar (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from IK_Temel.Calisan sort by SicilNo asc,
+          onClick: show page Belge.OzlukBelgesi_Calisan(Calisan = $currentObject)
+        ) {
+          column (Attribute: SicilNo, Caption: 'Sicil') {
+            textfilter tfOzlukSicil
+          }
+          column (Attribute: Ad, Caption: 'Ad') {
+            textfilter tfOzlukAd
+          }
+          column (Attribute: Soyad, Caption: 'Soyad') {
+            textfilter tfOzlukSoyad
+          }
+          column (Attribute: Calisan_Birim/Ad, Caption: 'Birim') {
+            textfilter tfOzlukBirim
+          }
+          column (Attribute: Aktif, Caption: 'Aktif') {
+            dropdownfilter ddfOzlukAktif
+          }
+          column (Attribute: SicilNo, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+            linkbutton lbOzlukBelgeler (Caption: 'Belgeler', Action: show page Belge.OzlukBelgesi_Calisan(Calisan = $currentObject))
+          }
+        }
+      }
+    }
+  }
+};
+
+-- ===================== Erisimler =====================
+grant execute on microflow Belge.ACT_Belge_Yeni to Belge.Calisan;
+grant execute on microflow Belge.ACT_Belge_TalepGonder to Belge.Calisan;
+grant execute on microflow Belge.ACT_Belge_HazirIndir to Belge.Calisan, Belge.IKUzmani;
+grant execute on microflow Belge.ACT_Ozluk_Indir to Belge.Calisan, Belge.IKUzmani;
+grant execute on microflow Belge.ACT_Belge_HazirlaBaslat to Belge.IKUzmani;
+grant execute on microflow Belge.ACT_Belge_Hazirla to Belge.IKUzmani;
+grant execute on microflow Belge.ACT_Belge_TeslimEt to Belge.IKUzmani;
+grant execute on microflow Belge.ACT_Belge_Reddet to Belge.IKUzmani;
+grant execute on microflow Belge.ACT_Ozluk_YeniBaslat to Belge.IKUzmani;
+grant execute on microflow Belge.ACT_Ozluk_Kaydet to Belge.IKUzmani;
+grant execute on microflow Belge.ACT_Ozluk_Sil to Belge.IKUzmani;
+
+grant view on page Belge.Belgelerim to Belge.Calisan;
+grant view on page Belge.Belge_Talep to Belge.Calisan;
+grant view on page Belge.Belge_TalepYonetimi to Belge.IKUzmani;
+grant view on page Belge.Belge_Hazirla to Belge.IKUzmani;
+grant view on page Belge.Belge_Reddet to Belge.IKUzmani;
+grant view on page Belge.OzlukBelgesi_Yonetimi to Belge.IKUzmani;
+grant view on page Belge.OzlukBelgesi_Calisan to Belge.IKUzmani;
+grant view on page Belge.OzlukBelgesi_Yukle to Belge.IKUzmani;

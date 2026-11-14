@@ -1,0 +1,5 @@
+mdl 1;
+-- Tek seferlik: SUB_Takvim_Hucreler lint icin bolundu (GunBasliklari + GunHucresi); dongu
+-- govdesindeki karar degistigi icin yerinde guncellenemiyor (MDL-V1-REBUILD). Silinir, 19_izin_takvimi.mdl yeniden olusturur.
+-- Bu microflow'un modul rolu yetkisi yok (yalnizca baska microflow`lardan cagrilir).
+drop microflow Izin.SUB_Takvim_Hucreler;

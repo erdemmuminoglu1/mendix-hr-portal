@@ -1,0 +1,75 @@
+/**
+ * Izin raporlari (Faz 2 Parca 4, rapor a ve b): view entity toplamlari.
+ * Her test kendi birimini / izin turunu olusturur (ad "TSTRPR ..." ile baslar); rollback ile geri alinir.
+ */
+
+/**
+ * @test Rapor a: birim ve yil bazinda calisan sayisi, hak edilen, devreden, kullanilan ve kalan toplanir
+ * @expect $Satir != empty and $Satir/CalisanSayisi = 2 and $Satir/HakEdilen = 34 and $Satir/Devreden = 3 and $Satir/Kullanilan = 9.5 and $Satir/Kalan = 27.5
+ */
+$Birim = create IK_Temel.Birim (Ad = 'TSTRPR Birim A', Kod = 'TRA');
+commit $Birim;
+$C1 = create IK_Temel.Calisan (SicilNo = 'TSTRA1', Ad = 'Rapor', Soyad = 'Bir', Aktif = true, IseGirisTarihi = dateTimeUTC(2015, 1, 1), IK_Temel.Calisan_Birim = $Birim);
+commit $C1;
+$C2 = create IK_Temel.Calisan (SicilNo = 'TSTRA2', Ad = 'Rapor', Soyad = 'Iki', Aktif = true, IseGirisTarihi = dateTimeUTC(2015, 1, 1), IK_Temel.Calisan_Birim = $Birim);
+commit $C2;
+$B1 = create Izin.IzinBakiyesi (Yil = 2026, HakEdilen = 20, Kullanilan = 5, Devreden = 3, Izin.IzinBakiyesi_Calisan = $C1);
+commit $B1;
+$B2 = create Izin.IzinBakiyesi (Yil = 2026, HakEdilen = 14, Kullanilan = 4.5, Devreden = 0, Izin.IzinBakiyesi_Calisan = $C2);
+commit $B2;
+retrieve $Satir from Izin.RaporBirimIzin where Birim = 'TSTRPR Birim A' and Yil = 2026 first;
+/
+
+/**
+ * @test Rapor a: farkli birimler ve yillar ayri satirlar olur
+ * @expect $SatirSayisi = 2 and $Diger/CalisanSayisi = 1 and $Diger/Kalan = 6
+ */
+$BirimA = create IK_Temel.Birim (Ad = 'TSTRPR Birim B', Kod = 'TRB');
+commit $BirimA;
+$C1 = create IK_Temel.Calisan (SicilNo = 'TSTRB1', Ad = 'Rapor', Soyad = 'Uc', Aktif = true, IseGirisTarihi = dateTimeUTC(2015, 1, 1), IK_Temel.Calisan_Birim = $BirimA);
+commit $C1;
+$B1 = create Izin.IzinBakiyesi (Yil = 2025, HakEdilen = 14, Kullanilan = 14, Devreden = 0, Izin.IzinBakiyesi_Calisan = $C1);
+commit $B1;
+$B2 = create Izin.IzinBakiyesi (Yil = 2026, HakEdilen = 14, Kullanilan = 8, Devreden = 0, Izin.IzinBakiyesi_Calisan = $C1);
+commit $B2;
+retrieve $Satirlar from Izin.RaporBirimIzin where Birim = 'TSTRPR Birim B';
+$SatirSayisi = count $Satirlar;
+retrieve $Diger from Izin.RaporBirimIzin where Birim = 'TSTRPR Birim B' and Yil = 2026 first;
+/
+
+/**
+ * @test Rapor b: yalnizca onayli izinler yil / ay / tur bazinda sayilir ve gunler toplanir
+ * @expect $Satir != empty and $Satir/TalepSayisi = 2 and $Satir/ToplamGun = 4.5 and $Bekleyen = empty
+ */
+$Tur = create Izin.IzinTuru (Ad = 'TSTRPR Tur', YillikIzinMi = false, UcretliMi = true, BelgeGerekli = false, IKOnayiGerekli = false, MaksGun = 30);
+commit $Tur;
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTRT1', Ad = 'Rapor', Soyad = 'Dort', Aktif = true, IseGirisTarihi = dateTimeUTC(2015, 1, 1));
+commit $Calisan;
+$T1 = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 3, 10), Bitis = dateTimeUTC(2026, 3, 12), YarimGun = false, GunSayisi = 3, Durum = Ortak.TalepDurumu.Onaylandi, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Tur);
+commit $T1;
+$T2 = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 3, 20), Bitis = dateTimeUTC(2026, 3, 20), YarimGun = false, GunSayisi = 1.5, Durum = Ortak.TalepDurumu.Onaylandi, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Tur);
+commit $T2;
+$T3 = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 3, 25), Bitis = dateTimeUTC(2026, 3, 25), YarimGun = false, GunSayisi = 1, Durum = Ortak.TalepDurumu.Bekliyor, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Tur);
+commit $T3;
+retrieve $Satir from Izin.RaporTurDagilim where Tur = 'TSTRPR Tur' and Yil = 2026 and AyNo = 3 first;
+retrieve $Bekleyen from Izin.RaporTurDagilim where Tur = 'TSTRPR Tur' and TalepSayisi = 3 first;
+/
+
+/**
+ * @test Rapor b: ayni tur farkli aylarda ayri satir olur; reddedilen / iptal edilen sayilmaz
+ * @expect $Adet = 2 and $Nisan/ToplamGun = 2
+ */
+$Tur = create Izin.IzinTuru (Ad = 'TSTRPR Tur2', YillikIzinMi = false, UcretliMi = true, BelgeGerekli = false, IKOnayiGerekli = false, MaksGun = 30);
+commit $Tur;
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTRT2', Ad = 'Rapor', Soyad = 'Bes', Aktif = true, IseGirisTarihi = dateTimeUTC(2015, 1, 1));
+commit $Calisan;
+$T1 = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 4, 6), Bitis = dateTimeUTC(2026, 4, 7), YarimGun = false, GunSayisi = 2, Durum = Ortak.TalepDurumu.Onaylandi, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Tur);
+commit $T1;
+$T2 = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 5, 4), Bitis = dateTimeUTC(2026, 5, 4), YarimGun = false, GunSayisi = 1, Durum = Ortak.TalepDurumu.Onaylandi, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Tur);
+commit $T2;
+$T3 = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 5, 11), Bitis = dateTimeUTC(2026, 5, 11), YarimGun = false, GunSayisi = 1, Durum = Ortak.TalepDurumu.Reddedildi, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Tur);
+commit $T3;
+retrieve $Satirlar from Izin.RaporTurDagilim where Tur = 'TSTRPR Tur2';
+$Adet = count $Satirlar;
+retrieve $Nisan from Izin.RaporTurDagilim where Tur = 'TSTRPR Tur2' and AyNo = 4 first;
+/

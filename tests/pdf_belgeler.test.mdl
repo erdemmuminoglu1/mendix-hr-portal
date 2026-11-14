@@ -1,0 +1,122 @@
+/**
+ * Faz 2 Parca 3 microflow testleri: izin formu ve calisma belgesi metinleri, onay alanlarinin yazilmasi,
+ * PDF uretimi (Ortak.JA_PdfOlustur). Her test kendi verisini olusturur; varsayilan @cleanup rollback ile geri alinir.
+ */
+
+-- ===================== Calisma belgesi metni =====================
+
+/**
+ * @test Aktif calisan: bilgiler ve "tarihinden bu yana ... olarak calismaktadir" cumlesi
+ * @expect contains($Metin, '|Sicil no|TSTPDF1') and contains($Metin, '|Birimi|Test Birimi') and contains($Metin, '01.03.2020 tarihinden bu yana şirketimizde Test Uzmanı olarak çalışmaktadır.') and not(contains($Metin, 'ayrılış'))
+ */
+$Birim = create IK_Temel.Birim (Ad = 'Test Birimi', Kod = 'TSTPDFB');
+commit $Birim;
+$Pozisyon = create IK_Temel.Pozisyon (Ad = 'Test Uzmanı', Kod = 'TSTPDFP', IK_Temel.Pozisyon_Birim = $Birim);
+commit $Pozisyon;
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTPDF1', Ad = 'Ayşe', Soyad = 'Işık', IseGirisTarihi = dateTimeUTC(2020, 3, 1), Aktif = true, IK_Temel.Calisan_Birim = $Birim, IK_Temel.Calisan_Pozisyon = $Pozisyon);
+commit $Calisan;
+$Metin = call microflow Belge.SUB_Belge_CalismaBelgesiMetni(Calisan = $Calisan);
+/
+
+/**
+ * @test Pasif calisan: son Cikis hareketinin tarihiyle "tarihleri arasinda ... calismistir"
+ * @expect contains($Metin, '|İşten ayrılış tarihi|31.10.2026') and contains($Metin, '01.03.2020 – 31.10.2026 tarihleri arasında şirketimizde çalışmıştır.')
+ */
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTPDF2', Ad = 'Mehmet', Soyad = 'Öz', IseGirisTarihi = dateTimeUTC(2020, 3, 1), Aktif = false);
+commit $Calisan;
+$EskiCikis = create IK_Temel.CalisanHareketi (HareketTuru = IK_Temel.HareketTuru.Cikis, Tarih = dateTimeUTC(2025, 1, 15), IK_Temel.CalisanHareketi_Calisan = $Calisan);
+commit $EskiCikis;
+$Cikis = create IK_Temel.CalisanHareketi (HareketTuru = IK_Temel.HareketTuru.Cikis, Tarih = dateTimeUTC(2026, 10, 31), IK_Temel.CalisanHareketi_Calisan = $Calisan);
+commit $Cikis;
+$Metin = call microflow Belge.SUB_Belge_CalismaBelgesiMetni(Calisan = $Calisan);
+/
+
+-- ===================== Izin formu metni =====================
+
+/**
+ * @test Yonetici onayi ve ayri zamanda IK onayi iki satir olarak yazilir
+ * @expect contains($Metin, '|Yönetici onayı|Yönetici Bir, 02.11.2026') and contains($Metin, '|İK onayı|İK Uzman, 03.11.2026') and contains($Metin, '|Başlangıç|16.11.2026') and contains($Metin, '|İzin türü|Test Yıllık') and contains($Metin, '|Ücretli|Evet')
+ */
+$Yonetici = create IK_Temel.Calisan (SicilNo = 'TSTPDFY', Ad = 'Yönetici', Soyad = 'Bir');
+commit $Yonetici;
+$IK = create IK_Temel.Calisan (SicilNo = 'TSTPDFI', Ad = 'İK', Soyad = 'Uzman');
+commit $IK;
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTPDF3', Ad = 'Can', Soyad = 'Ak');
+commit $Calisan;
+$Tur = create Izin.IzinTuru (Ad = 'Test Yıllık', UcretliMi = true);
+commit $Tur;
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 11, 16), Bitis = dateTimeUTC(2026, 11, 18), GunSayisi = 3, Durum = Ortak.TalepDurumu.Onaylandi, YoneticiOnayTarihi = dateTime(2026, 11, 2, 10, 0), OnayTarihi = dateTime(2026, 11, 3, 9, 30), Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Tur, Izin.IzinTalebi_YoneticiOnaylayan = $Yonetici, Izin.IzinTalebi_Onaylayan = $IK);
+commit $Talep;
+$Metin = call microflow Izin.SUB_Izin_FormMetni(IzinTalebi = $Talep);
+/
+
+/**
+ * @test Yonetici son onaylayansa (iki tarih ayni) IK onayi satiri yok; eski talepte yalnizca "Onaylayan"
+ * @expect contains($Tek, '|Yönetici onayı|Yönetici Bir') and not(contains($Tek, 'İK onayı')) and contains($Eski, '|Onaylayan|Yönetici Bir') and not(contains($Eski, 'Yönetici onayı'))
+ */
+$Yonetici = create IK_Temel.Calisan (SicilNo = 'TSTPDFY', Ad = 'Yönetici', Soyad = 'Bir');
+commit $Yonetici;
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTPDF4', Ad = 'Can', Soyad = 'Ak');
+commit $Calisan;
+declare $An DateTime = dateTime(2026, 11, 2, 10, 0);
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 11, 16), Bitis = dateTimeUTC(2026, 11, 16), GunSayisi = 0.5, YarimGun = true, Durum = Ortak.TalepDurumu.Onaylandi, YoneticiOnayTarihi = $An, OnayTarihi = $An, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_YoneticiOnaylayan = $Yonetici, Izin.IzinTalebi_Onaylayan = $Yonetici);
+commit $Talep;
+$Tek = call microflow Izin.SUB_Izin_FormMetni(IzinTalebi = $Talep);
+$EskiTalep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 11, 16), Bitis = dateTimeUTC(2026, 11, 16), GunSayisi = 1, Durum = Ortak.TalepDurumu.Onaylandi, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_Onaylayan = $Yonetici);
+commit $EskiTalep;
+$Eski = call microflow Izin.SUB_Izin_FormMetni(IzinTalebi = $EskiTalep);
+/
+
+-- ===================== Onay alanlari (SUB_Izin_OnayBilgisiYaz) =====================
+
+/**
+ * @test Bekliyor -> Onaylandi (yonetici son onay): YoneticiOnaylayan yazilir, YoneticiOnayTarihi = OnayTarihi
+ * @expect $Talep/YoneticiOnayTarihi != empty and $Talep/OnayTarihi = $Talep/YoneticiOnayTarihi and $Onaylayan = $Calisan
+ */
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTPDF5', Ad = 'Can', Soyad = 'Ak', IseGirisTarihi = dateTimeUTC(2018, 1, 1));
+commit $Calisan;
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 11, 16), Bitis = dateTimeUTC(2026, 11, 16), GunSayisi = 1, Durum = Ortak.TalepDurumu.Bekliyor, Izin.IzinTalebi_Calisan = $Calisan);
+commit $Talep;
+call microflow Izin.SUB_Izin_OnayBilgisiYaz(IzinTalebi = $Talep, YeniDurum = Ortak.TalepDurumu.Onaylandi, KarariVeren = $Calisan);
+retrieve $Onaylayan from $Talep/Izin.IzinTalebi_YoneticiOnaylayan;
+/
+
+/**
+ * @test YoneticiOnayladi -> Onaylandi (IK onayi): yonetici onay tarihi korunur, OnayTarihi yeni yazilir
+ * @expect $Talep/YoneticiOnayTarihi = dateTime(2026, 11, 2, 10, 0) and $Talep/OnayTarihi != empty and $Talep/OnayTarihi != $Talep/YoneticiOnayTarihi and $Onaylayan = empty
+ */
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTPDF6', Ad = 'Can', Soyad = 'Ak', IseGirisTarihi = dateTimeUTC(2018, 1, 1));
+commit $Calisan;
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 11, 16), Bitis = dateTimeUTC(2026, 11, 16), GunSayisi = 1, Durum = Ortak.TalepDurumu.YoneticiOnayladi, YoneticiOnayTarihi = dateTime(2026, 11, 2, 10, 0), Izin.IzinTalebi_Calisan = $Calisan);
+commit $Talep;
+call microflow Izin.SUB_Izin_OnayBilgisiYaz(IzinTalebi = $Talep, YeniDurum = Ortak.TalepDurumu.Onaylandi, KarariVeren = $Calisan);
+retrieve $Onaylayan from $Talep/Izin.IzinTalebi_YoneticiOnaylayan;
+/
+
+/**
+ * @test Onaylanmamis talep icin izin formu yetkisi yok
+ * @expect not($Yetkili)
+ */
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTPDF7', Ad = 'Can', Soyad = 'Ak');
+commit $Calisan;
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 11, 16), Bitis = dateTimeUTC(2026, 11, 16), GunSayisi = 1, Durum = Ortak.TalepDurumu.YoneticiOnayladi, Izin.IzinTalebi_Calisan = $Calisan);
+commit $Talep;
+$Yetkili = call microflow Izin.SUB_Izin_FormYetkisi(IzinTalebi = $Talep);
+/
+
+-- ===================== PDF uretimi =====================
+
+/**
+ * @test Otomatik calisma belgesi: PDF uretilir, talebe baglanir, talep Hazirlandi olur
+ * @expect $Hazir and $Durum = Belge.BelgeTalepDurumu.Hazirlandi and $Boyut > 1000 and $Ad = 'Calisma_Belgesi_TSTPDF8_' + formatDateTime([%CurrentDateTime%], 'yyyyMMdd') + '.pdf'
+ */
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTPDF8', Ad = 'Şule', Soyad = 'Güç', IseGirisTarihi = dateTimeUTC(2021, 6, 1), Aktif = true);
+commit $Calisan;
+$Talep = create Belge.BelgeTalebi (BelgeTuru = Belge.BelgeTuru.CalismaBelgesi, Durum = Belge.BelgeTalepDurumu.Bekliyor, Belge.BelgeTalebi_Calisan = $Calisan);
+commit $Talep;
+$Hazir = call microflow Belge.SUB_Belge_OtomatikHazirla(BelgeTalebi = $Talep);
+retrieve $Dosya from $Talep/Belge.BelgeTalebi_HazirBelge;
+declare $Durum enum Belge.BelgeTalepDurumu = $Talep/Durum;
+declare $Boyut Long = $Dosya/Size;
+declare $Ad String = $Dosya/Name;
+/

@@ -1,0 +1,68 @@
+/**
+ * Belge modulu microflow testleri (Faz 1 Parca 2): IBAN dogrulamasi ve bilgi degisikliginin calisan kaydina uygulanmasi.
+ * Her test kendi verisini olusturur; varsayilan @cleanup rollback ile geri alinir.
+ */
+
+-- ===================== VAL_IBAN =====================
+
+/**
+ * @test Gecerli IBAN: TR + 24 rakam; bosluklu ve kucuk harfli yazim da gecerli
+ * @expect $Duz and $Bosluklu
+ */
+$Duz = call microflow Belge.VAL_IBAN(IBAN = 'TR120006400000112345678901');
+$Bosluklu = call microflow Belge.VAL_IBAN(IBAN = 'tr12 0006 4000 0011 2345 6789 01');
+/
+
+/**
+ * @test Kisa IBAN (TR + 23 rakam) gecersiz; fazla uzun da gecersiz
+ * @expect not($Kisa) and not($Uzun)
+ */
+$Kisa = call microflow Belge.VAL_IBAN(IBAN = 'TR12000640000011234567890');
+$Uzun = call microflow Belge.VAL_IBAN(IBAN = 'TR1200064000001123456789012');
+/
+
+/**
+ * @test TR ile baslamayan IBAN gecersiz (yalniz rakam, baska ulke, bos)
+ * @expect not($Rakam) and not($Almanya) and not($Bos)
+ */
+$Rakam = call microflow Belge.VAL_IBAN(IBAN = '12000640000011234567890123');
+$Almanya = call microflow Belge.VAL_IBAN(IBAN = 'DE120006400000112345678901');
+$Bos = call microflow Belge.VAL_IBAN(IBAN = empty);
+/
+
+/**
+ * @test Harf iceren TR IBAN gecersiz
+ * @expect not($Harfli)
+ */
+$Harfli = call microflow Belge.VAL_IBAN(IBAN = 'TR12000640000011234567890A');
+/
+
+-- ===================== SUB_BilgiDegisiklik_Uygula / MevcutDeger =====================
+
+/**
+ * @test Onaylanan telefon degisikligi calisan kaydina islenir, talep Onaylandi olur
+ * @expect $YeniTelefon = '0532 000 11 22' and $Durum = Ortak.TalepDurumu.Onaylandi and $Eski = '0232 111 22 33'
+ */
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTBLG1', Ad = 'Test', Soyad = 'Bilgi', Telefon = '0232 111 22 33');
+commit $Calisan;
+$Eski = call microflow Belge.SUB_BilgiDegisiklik_MevcutDeger(Calisan = $Calisan, Alan = Belge.DegisiklikAlani.Telefon);
+$Talep = create Belge.BilgiDegisiklikTalebi (Alan = Belge.DegisiklikAlani.Telefon, EskiDeger = $Eski, YeniDeger = '0532 000 11 22', Durum = Ortak.TalepDurumu.Bekliyor, Belge.BilgiDegisiklikTalebi_Calisan = $Calisan);
+commit $Talep;
+call microflow Belge.SUB_BilgiDegisiklik_Uygula(Talep = $Talep);
+retrieve $Guncel from IK_Temel.Calisan where [SicilNo = 'TSTBLG1'] first;
+declare $YeniTelefon String = $Guncel/Telefon;
+declare $Durum enum Ortak.TalepDurumu = $Talep/Durum;
+/
+
+/**
+ * @test IBAN (Banka) degisikligi Calisan.IBAN alanina islenir
+ * @expect $IBAN = 'TR120006400000112345678901'
+ */
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTBLG2', Ad = 'Test', Soyad = 'Banka');
+commit $Calisan;
+$Talep = create Belge.BilgiDegisiklikTalebi (Alan = Belge.DegisiklikAlani.Banka, YeniDeger = 'TR120006400000112345678901', Durum = Ortak.TalepDurumu.Bekliyor, Belge.BilgiDegisiklikTalebi_Calisan = $Calisan);
+commit $Talep;
+call microflow Belge.SUB_BilgiDegisiklik_Uygula(Talep = $Talep);
+retrieve $Guncel from IK_Temel.Calisan where [SicilNo = 'TSTBLG2'] first;
+declare $IBAN String = $Guncel/IBAN;
+/

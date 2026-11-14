@@ -1,0 +1,60 @@
+mdl 1;
+-- Rol bazli menu (Responsive profil).
+-- Mendix bir menu ogesini, kullanicinin hedef sayfaya (ya da microflow'a) erisimi yoksa gostermez; bu yuzden rol
+-- ayrimi sayfa / microflow erisimleriyle yapilir:
+--   Ana sayfa, Duyurular, Izinlerim, Izin takvimi, Bordrolarim, Belgelerim, Profilim -> herkes (tum calisan rollerinde ilgili Calisan rolu)
+--   Ekibim                                         -> Yonetici (IK_Temel.Yonetici)
+--   Onay bekleyenler                               -> Yonetici, IK (Izin.Yonetici, Izin.IKUzmani)
+--   Izin yonetimi / Bordro ve belge yonetimi /
+--   Personel ve icerik yonetimi gruplari           -> IK
+--   Raporlar grubu                  -> IK (rapor sayfalari yalnizca Izin/Icerik/Belge.IKUzmani)
+--   Denetim kayitlari                              -> IK (Ortak.IKUzmani) ve Admin (Ortak.SistemYoneticisi)
+--   Kullanici hesaplari, Hesap eslestirme           -> Admin (Administration.Administrator, IK_Temel.HesapYoneticisi)
+-- uygulama basligi ve calisan rollerinin ana sayfasi (Icerik.Anasayfa). Varsayilan ana sayfa (Admin icin)
+-- MyFirstModule.Home_Web olarak kaldi.
+create or modify navigation Responsive
+  app title 'Karaçam İK Portalı'
+  home page MyFirstModule.Home_Web
+  home page Icerik.Anasayfa for Calisan
+  home page Icerik.Anasayfa for Yonetici
+  home page Icerik.Anasayfa for IK
+{
+  menu item 'Ana sayfa' ( OnClick: show page Icerik.Anasayfa, Icon: Atlas_Core.Atlas.home )
+  menu item 'Duyurular' ( OnClick: show page Icerik.Duyurular, Icon: Atlas_Core.Atlas.megaphone )
+  menu item 'İzinlerim' ( OnClick: show page Izin.Izinlerim, Icon: Atlas_Core.Atlas.calendar )
+  menu item 'İzin takvimi' ( OnClick: show page Izin.Izin_Takvimi, Icon: Atlas_Core.Atlas."calendar-1" )
+  menu item 'Bordrolarım' ( OnClick: show page Bordro.Bordrolarim, Icon: Atlas_Core.Atlas."cash-payment-bill" )
+  menu item 'Belgelerim' ( OnClick: show page Belge.Belgelerim, Icon: Atlas_Core.Atlas."folder-open" )
+  menu item 'Profilim' ( OnClick: show page IK_Temel.Profilim, Icon: Atlas_Core.Atlas.user )
+  menu item 'Ekibim' ( OnClick: show page IK_Temel.Ekibim, Icon: Atlas_Core.Atlas."user-neutral-group" )
+  menu item 'Onay bekleyenler' ( OnClick: show page Izin.Izin_OnayBekleyenler, Icon: Atlas_Core.Atlas."notes-checklist" )
+  menu 'İzin yönetimi' ( Icon: Atlas_Core.Atlas."settings-slider" ) {
+    menu item 'İzin türleri' ( OnClick: show page Izin.IzinTuru_Overview, Icon: Atlas_Core.Atlas."tag-group" )
+    menu item 'Resmi tatiller' ( OnClick: show page Izin.ResmiTatil_Overview, Icon: Atlas_Core.Atlas.flag )
+    menu item 'Tüm izin talepleri' ( OnClick: show page Izin.Tum_IzinTalepleri, Icon: Atlas_Core.Atlas."paper-list" )
+  }
+  menu 'Bordro ve belge yönetimi' ( Icon: Atlas_Core.Atlas."folder-closed" ) {
+    menu item 'Bordro yükle' ( OnClick: show page Bordro.Bordro_TopluYukle, Icon: Atlas_Core.Atlas."cloud-upload" )
+    menu item 'Bordrolar' ( OnClick: show page Bordro.Bordro_Overview, Icon: Atlas_Core.Atlas."file-pdf" )
+    menu item 'Belge talepleri' ( OnClick: show page Belge.Belge_TalepYonetimi, Icon: Atlas_Core.Atlas."paper-clipboard" )
+    menu item 'Özlük belgeleri' ( OnClick: show page Belge.OzlukBelgesi_Yonetimi, Icon: Atlas_Core.Atlas."hierarchy-files" )
+    menu item 'Bilgi değişikliği talepleri' ( OnClick: show page Belge.BilgiDegisiklik_Yonetimi, Icon: Atlas_Core.Atlas."pen-write-paper" )
+  }
+  menu 'Personel ve içerik yönetimi' ( Icon: Atlas_Core.Atlas."user-neutral-shield" ) {
+    menu item 'Çalışanlar' ( OnClick: show page IK_Temel.Calisan_Overview, Icon: Atlas_Core.Atlas."user-pair" )
+    menu item 'Görev tanımları' ( OnClick: show page IK_Temel.GorevTanimi_Overview, Icon: Atlas_Core.Atlas."notes-paper-text" )
+    menu item 'Birimler' ( OnClick: show page IK_Temel.Birim_Overview, Icon: Atlas_Core.Atlas."hierarchy-files" )
+    menu item 'Pozisyonlar' ( OnClick: show page IK_Temel.Pozisyon_Overview, Icon: Atlas_Core.Atlas."tag-group" )
+    menu item 'Duyuru yönetimi' ( OnClick: show page Icerik.Duyuru_Overview, Icon: Atlas_Core.Atlas."paper-plane" )
+  }
+  menu 'Raporlar' ( Icon: Atlas_Core.Atlas."notes-paper-text" ) {
+    menu item 'Birim bazında izin' ( OnClick: show page Izin.Rapor_BirimIzinleri, Icon: Atlas_Core.Atlas."hierarchy-files" )
+    menu item 'İzin türü dağılımı' ( OnClick: show page Izin.Rapor_TurDagilimlari, Icon: Atlas_Core.Atlas."tag-group" )
+    menu item 'Duyuru okuma oranları' ( OnClick: show page Icerik.Rapor_DuyuruOkumaOranlari, Icon: Atlas_Core.Atlas.megaphone )
+    menu item 'Belge talebi süreleri' ( OnClick: show page Belge.Rapor_BelgeSureleriSayfasi, Icon: Atlas_Core.Atlas."paper-clipboard" )
+  }
+  menu item 'Denetim kayıtları' ( OnClick: show page Ortak.DenetimKaydi_Overview, Icon: Atlas_Core.Atlas."checkmark-shield" )
+  menu item 'Kullanıcı hesapları' ( OnClick: show page Administration.Account_Overview, Icon: Atlas_Core.Atlas."user-neutral-group" )
+  menu item 'Hesap eşleştirme' ( OnClick: show page IK_Temel.Calisan_HesapEslestirme, Icon: Atlas_Core.Atlas.hyperlink )
+  menu item 'Çıkış yap' ( OnClick: sign out, Icon: Atlas_Core.Atlas.logout )
+};

@@ -1,0 +1,44 @@
+mdl 1;
+-- Sistem yoneticisinin (Admin) ana sayfasi. MyFirstModule.Home_Web'deki Mendix ornek
+-- metinleri (Domain model, widget'lar ...) kaldirildi; yerine yonetim kisayollari geldi. Calisan rolleri bu sayfayi
+-- gormez (ana sayfalari Icerik.Anasayfa, 07_navigasyon.mdl). Sayfa erisimi (MyFirstModule.User) degismedi; bu yuzden
+-- sayfada veri yok: sablondan kalan Administrator / User rollerinin IK_Temel'de rolu yok, Calisan listesi CE2729 verir.
+
+/** Sistem yoneticisi ana sayfasi. */
+create or modify page MyFirstModule.Home_Web (
+  Title: 'Ana sayfa',
+  Layout: Atlas_Core.Atlas_Default
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnYonetimBaslik (Class: 'pageheader') {
+          dynamictext txtYonetimBaslik (Content: 'Sistem yönetimi', RenderMode: H2, Class: 'pageheader-title')
+          dynamictext txtYonetimAlt (Content: 'Kullanıcı hesaplarını yönetin ve çalışanlarla eşleştirin.', Class: 'text-muted')
+        }
+        layoutgrid lgYonetimKartlar {
+          row {
+            column (DesktopWidth: 4, TabletWidth: 6, PhoneWidth: 12) {
+              container ctnKartHesaplar (Class: 'card', OnClick: show page Administration.Account_Overview, DesignProperties: ('Spacing': ('margin-bottom': 'M'))) {
+                dynamictext txtKartHesaplarBaslik (Content: 'Kullanıcı hesapları', RenderMode: H4)
+                dynamictext txtKartHesaplar (Content: 'Hesap oluşturun, rol atayın, parolaları sıfırlayın.', Class: 'text-muted')
+              }
+            }
+            column (DesktopWidth: 4, TabletWidth: 6, PhoneWidth: 12) {
+              container ctnKartEslestirme (Class: 'card', OnClick: show page IK_Temel.Calisan_HesapEslestirme, DesignProperties: ('Spacing': ('margin-bottom': 'M'))) {
+                dynamictext txtKartEslestirmeBaslik (Content: 'Hesap eşleştirme', RenderMode: H4)
+                dynamictext txtKartEslestirme (Content: 'Çalışanlara portal hesaplarını bağlayın.', Class: 'text-muted')
+              }
+            }
+            column (DesktopWidth: 4, TabletWidth: 6, PhoneWidth: 12) {
+              container ctnKartDenetim (Class: 'card', OnClick: show page Ortak.DenetimKaydi_Overview, DesignProperties: ('Spacing': ('margin-bottom': 'M'))) {
+                dynamictext txtKartDenetimBaslik (Content: 'Denetim kayıtları', RenderMode: H4)
+                dynamictext txtKartDenetim (Content: 'Kim, ne zaman, hangi işlemi yaptı.', Class: 'text-muted')
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+};

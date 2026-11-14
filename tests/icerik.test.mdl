@@ -1,0 +1,210 @@
+/**
+ * Icerik modulu microflow testleri (Faz 1 Parca 3): okuma kaydi, hedef kitle, duyuru dogrulamasi.
+ * Her test kendi verisini olusturur; varsayilan @cleanup rollback ile geri alinir.
+ */
+
+/**
+ * @test Ayni calisan ayni duyuruyu iki kez okursa tek okuma kaydi olusur
+ * @expect $KayitSayisi = 1 and $Ilk = $Ikinci
+ */
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTICR1', Ad = 'Test', Soyad = 'Okur', Aktif = true);
+commit $Calisan;
+$Duyuru = create Icerik.Duyuru (Baslik = 'Test duyurusu', Icerik = 'Metin', YayinTarihi = [%CurrentDateTime%], ZorunluOkuma = true);
+commit $Duyuru;
+$Ilk = call microflow Icerik.SUB_Duyuru_Okudum(Duyuru = $Duyuru, Calisan = $Calisan);
+$Ikinci = call microflow Icerik.SUB_Duyuru_Okudum(Duyuru = $Duyuru, Calisan = $Calisan);
+retrieve $Kayitlar from Icerik.OkumaKaydi where [Icerik.OkumaKaydi_Duyuru = $Duyuru];
+$KayitSayisi = count $Kayitlar;
+/
+
+/**
+ * @test Hedef birimi olmayan duyurunun hedef kitlesi tum aktif calisanlar (pasif calisan dahil degil)
+ * @expect $AktifVar and not($PasifVar) and $Sayi = $AktifSayisi
+ */
+$Aktif = create IK_Temel.Calisan (SicilNo = 'TSTICR2', Ad = 'Test', Soyad = 'Aktif', Aktif = true);
+commit $Aktif;
+$Pasif = create IK_Temel.Calisan (SicilNo = 'TSTICR3', Ad = 'Test', Soyad = 'Pasif', Aktif = false);
+commit $Pasif;
+$Duyuru = create Icerik.Duyuru (Baslik = 'Herkese', Icerik = 'Metin', YayinTarihi = [%CurrentDateTime%]);
+commit $Duyuru;
+$Hedef = call microflow Icerik.SUB_Duyuru_HedefKitle(Duyuru = $Duyuru);
+$Sayi = count $Hedef;
+retrieve $Aktifler from IK_Temel.Calisan where [Aktif = true];
+$AktifSayisi = count $Aktifler;
+$AktifBulunan = find $Hedef where $currentObject/SicilNo = 'TSTICR2';
+$PasifBulunan = find $Hedef where $currentObject/SicilNo = 'TSTICR3';
+declare $AktifVar Boolean = $AktifBulunan != empty;
+declare $PasifVar Boolean = $PasifBulunan != empty;
+/
+
+/**
+ * @test Hedef birimi olan duyurunun hedef kitlesi yalnizca o birimin aktif calisanlari
+ * @expect $Sayi = 2 and $DisaridakiYok
+ */
+$Birim = create IK_Temel.Birim (Ad = 'Test birimi A', Kod = 'TSTA');
+commit $Birim;
+$Baska = create IK_Temel.Birim (Ad = 'Test birimi B', Kod = 'TSTB');
+commit $Baska;
+$C1 = create IK_Temel.Calisan (SicilNo = 'TSTICR4', Ad = 'A', Soyad = 'Bir', Aktif = true, IK_Temel.Calisan_Birim = $Birim);
+commit $C1;
+$C2 = create IK_Temel.Calisan (SicilNo = 'TSTICR5', Ad = 'A', Soyad = 'Iki', Aktif = true, IK_Temel.Calisan_Birim = $Birim);
+commit $C2;
+$C3 = create IK_Temel.Calisan (SicilNo = 'TSTICR6', Ad = 'B', Soyad = 'Bir', Aktif = true, IK_Temel.Calisan_Birim = $Baska);
+commit $C3;
+$C4 = create IK_Temel.Calisan (SicilNo = 'TSTICR7', Ad = 'A', Soyad = 'Pasif', Aktif = false, IK_Temel.Calisan_Birim = $Birim);
+commit $C4;
+$Duyuru = create Icerik.Duyuru (Baslik = 'Yalniz A', Icerik = 'Metin', YayinTarihi = [%CurrentDateTime%]);
+add $Birim to $Duyuru/Icerik.Duyuru_Birim;
+commit $Duyuru;
+$Hedef = call microflow Icerik.SUB_Duyuru_HedefKitle(Duyuru = $Duyuru);
+$Sayi = count $Hedef;
+$Disaridaki = find $Hedef where $currentObject/SicilNo = 'TSTICR6';
+declare $DisaridakiYok Boolean = $Disaridaki = empty;
+/
+
+/**
+ * @test Duyuru dogrulamasi: bitis yayindan once ise gecersiz; dogru duyuru gecerli
+ * @expect not($Ters) and $Dogru
+ */
+$TersDuyuru = create Icerik.Duyuru (Baslik = 'Ters', Icerik = 'Metin', YayinTarihi = dateTime(2031, 5, 10), BitisTarihi = dateTime(2031, 5, 1));
+$Ters = call microflow Icerik.VAL_Duyuru_Kaydet(Duyuru = $TersDuyuru);
+$DogruDuyuru = create Icerik.Duyuru (Baslik = 'Dogru', Icerik = 'Metin', YayinTarihi = dateTime(2031, 5, 1), BitisTarihi = dateTime(2031, 5, 10));
+$Dogru = call microflow Icerik.VAL_Duyuru_Kaydet(Duyuru = $DogruDuyuru);
+/
+
+
+-- ===================== Duyuru hedefleme, surum, son okuma tarihi =====================
+
+/**
+ * @test Hedefleme olcutleri VE ile birlesir: lokasyon + yaka tipi + pozisyon hepsine uyan tek calisan
+ * @expect $Sayi = 1 and $UyanVar
+ */
+$P1 = create IK_Temel.Pozisyon (Ad = 'Test hedef pozisyonu', Kod = 'TSTHP1');
+commit $P1;
+$P2 = create IK_Temel.Pozisyon (Ad = 'Test diger pozisyon', Kod = 'TSTHP2');
+commit $P2;
+$A = create IK_Temel.Calisan (SicilNo = 'TSTHD1', Ad = 'A', Soyad = 'Uyan', Aktif = true, Lokasyon = IK_Temel.Lokasyon.Izmir, YakaTipi = IK_Temel.YakaTipi.BeyazYaka, IK_Temel.Calisan_Pozisyon = $P1);
+commit $A;
+$B = create IK_Temel.Calisan (SicilNo = 'TSTHD2', Ad = 'B', Soyad = 'Mavi', Aktif = true, Lokasyon = IK_Temel.Lokasyon.Izmir, YakaTipi = IK_Temel.YakaTipi.MaviYaka, IK_Temel.Calisan_Pozisyon = $P1);
+commit $B;
+$C = create IK_Temel.Calisan (SicilNo = 'TSTHD3', Ad = 'C', Soyad = 'Manisa', Aktif = true, Lokasyon = IK_Temel.Lokasyon.Manisa, YakaTipi = IK_Temel.YakaTipi.BeyazYaka, IK_Temel.Calisan_Pozisyon = $P1);
+commit $C;
+$D = create IK_Temel.Calisan (SicilNo = 'TSTHD4', Ad = 'D', Soyad = 'Pozisyon', Aktif = true, Lokasyon = IK_Temel.Lokasyon.Izmir, YakaTipi = IK_Temel.YakaTipi.BeyazYaka, IK_Temel.Calisan_Pozisyon = $P2);
+commit $D;
+$Duyuru = create Icerik.Duyuru (Baslik = 'Hedefli', Icerik = 'Metin', YayinTarihi = [%CurrentDateTime%], HedefLokasyon = IK_Temel.Lokasyon.Izmir, HedefYakaTipi = IK_Temel.YakaTipi.BeyazYaka);
+add $P1 to $Duyuru/Icerik.Duyuru_Pozisyon;
+commit $Duyuru;
+$Hedef = call microflow Icerik.SUB_Duyuru_HedefKitle(Duyuru = $Duyuru);
+$Sayi = count $Hedef;
+$Uyan = find $Hedef where $currentObject/SicilNo = 'TSTHD1';
+declare $UyanVar Boolean = $Uyan != empty;
+/
+
+/**
+ * @test Hedef listesi: hedefsiz duyuruda Hedefli=false ve liste bos; olcut eklenince Hedefli=true ve liste = hedef kitle
+ * @expect not($OnceHedefli) and $OnceSayi = 0 and $SonraHedefli and $SonraSayi = $KitleSayi and $KitleSayi > 0
+ */
+$Duyuru = create Icerik.Duyuru (Baslik = 'Hedef listesi', Icerik = 'Metin', YayinTarihi = [%CurrentDateTime%]);
+commit $Duyuru;
+call microflow Icerik.SUB_Duyuru_HedefleriYenile(Duyuru = $Duyuru);
+declare $OnceHedefli Boolean = $Duyuru/Hedefli;
+retrieve $OnceListe from $Duyuru/Icerik.Duyuru_Hedef;
+$OnceSayi = count $OnceListe;
+change $Duyuru (HedefLokasyon = IK_Temel.Lokasyon.Manisa);
+call microflow Icerik.SUB_Duyuru_HedefleriYenile(Duyuru = $Duyuru);
+declare $SonraHedefli Boolean = $Duyuru/Hedefli;
+retrieve $SonraListe from $Duyuru/Icerik.Duyuru_Hedef;
+$SonraSayi = count $SonraListe;
+$Kitle = call microflow Icerik.SUB_Duyuru_HedefKitle(Duyuru = $Duyuru);
+$KitleSayi = count $Kitle;
+/
+
+/**
+ * @test Zorunlu duyurunun icerigi degisince surum artar, eski okuma gecersiz olur, calisan yeniden onaylar
+ * @expect not($IlkKayitYeni) and $IkinciKayitYeni and $Surum = 2 and $GuncelOkumaYok and not($EskiGecerli) and $YeniSurumu = 2 and $KayitSayisi = 2
+ */
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTSR1', Ad = 'Test', Soyad = 'Surum', Aktif = true);
+commit $Calisan;
+$Duyuru = create Icerik.Duyuru (Baslik = 'Politika', Icerik = 'Metin 1', YayinTarihi = [%CurrentDateTime%], ZorunluOkuma = true);
+$IlkKayitYeni = call microflow Icerik.SUB_Duyuru_Kaydet(Duyuru = $Duyuru);
+$Eski = call microflow Icerik.SUB_Duyuru_Okudum(Duyuru = $Duyuru, Calisan = $Calisan);
+change $Duyuru (Icerik = 'Metin 2');
+$IkinciKayitYeni = call microflow Icerik.SUB_Duyuru_Kaydet(Duyuru = $Duyuru);
+declare $Surum Integer = $Duyuru/Surum;
+$Guncel = call microflow Icerik.SUB_Duyuru_OkumaKaydi(Duyuru = $Duyuru, Calisan = $Calisan);
+declare $GuncelOkumaYok Boolean = $Guncel = empty;
+retrieve $EskiTekrar from Icerik.OkumaKaydi where [id = $Eski] first;
+declare $EskiGecerli Boolean = $EskiTekrar/Gecerli;
+$Yeni = call microflow Icerik.SUB_Duyuru_Okudum(Duyuru = $Duyuru, Calisan = $Calisan);
+declare $YeniSurumu Integer = $Yeni/Surum;
+retrieve $Kayitlar from Icerik.OkumaKaydi where [Icerik.OkumaKaydi_Duyuru = $Duyuru];
+$KayitSayisi = count $Kayitlar;
+/
+
+/**
+ * @test Icerik ayni kalirsa ya da duyuru zorunlu degilse surum artmaz
+ * @expect not($AyniIcerik) and $ZorunluSurum = 1 and not($ZorunsuzDegisti) and $ZorunsuzSurum = 1
+ */
+$Zorunlu = create Icerik.Duyuru (Baslik = 'Ayni', Icerik = 'Metin', YayinTarihi = [%CurrentDateTime%], ZorunluOkuma = true);
+$Ilk = call microflow Icerik.SUB_Duyuru_Kaydet(Duyuru = $Zorunlu);
+change $Zorunlu (Baslik = 'Ayni - baslik degisti');
+$AyniIcerik = call microflow Icerik.SUB_Duyuru_Kaydet(Duyuru = $Zorunlu);
+declare $ZorunluSurum Integer = $Zorunlu/Surum;
+$Zorunsuz = create Icerik.Duyuru (Baslik = 'Bilgi', Icerik = 'Metin', YayinTarihi = [%CurrentDateTime%], ZorunluOkuma = false);
+$Ilk2 = call microflow Icerik.SUB_Duyuru_Kaydet(Duyuru = $Zorunsuz);
+change $Zorunsuz (Icerik = 'Metin degisti');
+$ZorunsuzDegisti = call microflow Icerik.SUB_Duyuru_Kaydet(Duyuru = $Zorunsuz);
+declare $ZorunsuzSurum Integer = $Zorunsuz/Surum;
+/
+
+/**
+ * @test Son okuma tarihi: zorunlu olmayan duyuruda ve yayindan once gecersiz; zorunlu ve yayindan sonra gecerli
+ * @expect not($Zorunsuz) and not($Once) and $Dogru
+ */
+$D1 = create Icerik.Duyuru (Baslik = 'Z', Icerik = 'Metin', YayinTarihi = dateTime(2031, 5, 1), ZorunluOkuma = false, SonOkumaTarihi = dateTime(2031, 5, 10));
+$Zorunsuz = call microflow Icerik.VAL_Duyuru_Kaydet(Duyuru = $D1);
+$D2 = create Icerik.Duyuru (Baslik = 'O', Icerik = 'Metin', YayinTarihi = dateTime(2031, 5, 10), ZorunluOkuma = true, SonOkumaTarihi = dateTime(2031, 5, 1));
+$Once = call microflow Icerik.VAL_Duyuru_Kaydet(Duyuru = $D2);
+$D3 = create Icerik.Duyuru (Baslik = 'D', Icerik = 'Metin', YayinTarihi = dateTime(2031, 5, 1), ZorunluOkuma = true, SonOkumaTarihi = dateTime(2031, 5, 10));
+$Dogru = call microflow Icerik.VAL_Duyuru_Kaydet(Duyuru = $D3);
+/
+
+/**
+ * @test Ana sayfa: son okuma tarihi gecmis zorunlu duyuru gecikmis sayilir; okununca sifirlanir; hedef disindaki gormez
+ * @expect $OnceOkunmamis = 1 and $OnceGeciken = 1 and $SonraOkunmamis = 0 and $SonraGeciken = 0 and $DisaridakiOkunmamis = 0
+ */
+$Ben = create IK_Temel.Calisan (SicilNo = 'TSTAS1', Ad = 'Ana', Soyad = 'Sayfa', Aktif = true, Lokasyon = IK_Temel.Lokasyon.Izmir);
+commit $Ben;
+$Duyuru = create Icerik.Duyuru (Baslik = 'Gecikmis', Icerik = 'Metin', YayinTarihi = addDays([%CurrentDateTime%], -10), SonOkumaTarihi = addDays([%CurrentDateTime%], -1), ZorunluOkuma = true);
+$Kaydet = call microflow Icerik.SUB_Duyuru_Kaydet(Duyuru = $Duyuru);
+$Manisa = create Icerik.Duyuru (Baslik = 'Yalniz Manisa', Icerik = 'Metin', YayinTarihi = addDays([%CurrentDateTime%], -10), ZorunluOkuma = true, HedefLokasyon = IK_Temel.Lokasyon.Manisa);
+$Kaydet2 = call microflow Icerik.SUB_Duyuru_Kaydet(Duyuru = $Manisa);
+$Ozet = create Icerik.AnaSayfaOzeti ();
+call microflow Icerik.SUB_AnaSayfa_Kisisel(Ozet = $Ozet, Ben = $Ben);
+declare $OnceOkunmamis Integer = $Ozet/OkunmamisZorunlu;
+declare $OnceGeciken Integer = $Ozet/GecikenZorunlu;
+$Okuma = call microflow Icerik.SUB_Duyuru_Okudum(Duyuru = $Duyuru, Calisan = $Ben);
+call microflow Icerik.SUB_AnaSayfa_Kisisel(Ozet = $Ozet, Ben = $Ben);
+declare $SonraOkunmamis Integer = $Ozet/OkunmamisZorunlu;
+declare $SonraGeciken Integer = $Ozet/GecikenZorunlu;
+retrieve $ManisaHedef from $Manisa/Icerik.Duyuru_Hedef;
+$BenManisada = contains $Ben in $ManisaHedef;
+declare $DisaridakiOkunmamis Integer = if $BenManisada then 1 else 0;
+/
+
+/**
+ * @test Calisanin lokasyonu degisip kaydedilince hedefli duyurunun kitlesine girer
+ * @expect not($OnceVar) and $SonraVar
+ */
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTHY1', Ad = 'Yer', Soyad = 'Degistiren', Aktif = true, Lokasyon = IK_Temel.Lokasyon.Izmir, IseGirisTarihi = dateTimeUTC(2020, 1, 1));
+commit $Calisan;
+$Duyuru = create Icerik.Duyuru (Baslik = 'Manisa duyurusu', Icerik = 'Metin', YayinTarihi = [%CurrentDateTime%], HedefLokasyon = IK_Temel.Lokasyon.Manisa);
+$Kaydet = call microflow Icerik.SUB_Duyuru_Kaydet(Duyuru = $Duyuru);
+retrieve $OnceListe from $Duyuru/Icerik.Duyuru_Hedef;
+$OnceVar = contains $Calisan in $OnceListe;
+change $Calisan (Lokasyon = IK_Temel.Lokasyon.Manisa);
+call microflow IK_Temel.SUB_Calisan_Kaydet(Calisan = $Calisan);
+retrieve $DuyuruTekrar from Icerik.Duyuru where [id = $Duyuru] first;
+retrieve $SonraListe from $DuyuruTekrar/Icerik.Duyuru_Hedef;
+$SonraVar = contains $Calisan in $SonraListe;
+/

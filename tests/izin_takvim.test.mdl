@@ -1,0 +1,109 @@
+/**
+ * Ekip izin takvimi testleri (Faz 2 Parca 1): hucre durumlari, gizlilik (calisan gorunumu), kapsam.
+ * Ekim 2026: 1 Ekim Persembe; 3-4 Ekim hafta sonu; 29 Ekim resmi tatil (demo veri). Satir 1 -> Sira 100 + gun.
+ * Her test kendi verisini olusturur; varsayilan @cleanup rollback ile geri alinir.
+ */
+
+/**
+ * @test Calisan gorunumu: hafta sonu ve tatil gri, onayli izin "izinli" (tur gizli), onay bekleyen gorunmez
+ * @expect $Adet = 64 and $Cumartesi = Izin.TakvimDurumu.HaftaSonu and $Tatil = Izin.TakvimDurumu.Tatil and $Izinli = Izin.TakvimDurumu.Izinli and $IzinliMetin = '•' and $BekleyenDurum = Izin.TakvimDurumu.Bos and $Normal = Izin.TakvimDurumu.Bos
+ */
+$Tur = create Izin.IzinTuru (Ad = 'Test türü', YillikIzinMi = false, UcretliMi = true, BelgeGerekli = false, IKOnayiGerekli = false, MaksGun = 30);
+commit $Tur;
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTTK1', Ad = 'Takvim', Soyad = 'Bir', Aktif = true, IseGirisTarihi = dateTimeUTC(2020, 1, 1));
+commit $Calisan;
+$Onayli = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 10, 5), Bitis = dateTimeUTC(2026, 10, 6), YarimGun = false, GunSayisi = 2, Durum = Ortak.TalepDurumu.Onaylandi, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Tur);
+commit $Onayli;
+$Bekleyen = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 10, 20), Bitis = dateTimeUTC(2026, 10, 20), YarimGun = false, GunSayisi = 1, Durum = Ortak.TalepDurumu.Bekliyor, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Tur);
+commit $Bekleyen;
+$Liste = create list of IK_Temel.Calisan;
+add $Calisan to $Liste;
+$Hucreler = call microflow Izin.SUB_Takvim_Hucreler(Yil = 2026, Ay = 10, Calisanlar = $Liste, Detayli = false, Ben = empty);
+$Adet = count $Hucreler;
+$H3 = find $Hucreler where $currentObject/Sira = 103;
+declare $Cumartesi enum Izin.TakvimDurumu = $H3/Durum;
+$H29 = find $Hucreler where $currentObject/Sira = 129;
+declare $Tatil enum Izin.TakvimDurumu = $H29/Durum;
+$H5 = find $Hucreler where $currentObject/Sira = 105;
+declare $Izinli enum Izin.TakvimDurumu = $H5/Durum;
+declare $IzinliMetin String = $H5/Metin;
+$H20 = find $Hucreler where $currentObject/Sira = 120;
+declare $BekleyenDurum enum Izin.TakvimDurumu = $H20/Durum;
+$H7 = find $Hucreler where $currentObject/Sira = 107;
+declare $Normal enum Izin.TakvimDurumu = $H7/Durum;
+/
+
+/**
+ * @test Yonetici / IK gorunumu: tur harfi gorunur, onay bekleyen isaretlenir, tek gunluk yarim gun ayri
+ * @expect $Metin = 'T' and $BekleyenDurum = Izin.TakvimDurumu.OnayBekliyor and $Yarim = Izin.TakvimDurumu.YarimGun
+ */
+$Tur = create Izin.IzinTuru (Ad = 'Test türü', YillikIzinMi = false, UcretliMi = true, BelgeGerekli = false, IKOnayiGerekli = false, MaksGun = 30);
+commit $Tur;
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTTK2', Ad = 'Takvim', Soyad = 'Iki', Aktif = true, IseGirisTarihi = dateTimeUTC(2020, 1, 1));
+commit $Calisan;
+$Onayli = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 10, 5), Bitis = dateTimeUTC(2026, 10, 6), YarimGun = false, GunSayisi = 2, Durum = Ortak.TalepDurumu.Onaylandi, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Tur);
+commit $Onayli;
+$Bekleyen = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 10, 20), Bitis = dateTimeUTC(2026, 10, 20), YarimGun = false, GunSayisi = 1, Durum = Ortak.TalepDurumu.YoneticiOnayladi, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Tur);
+commit $Bekleyen;
+$YarimIzin = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 10, 22), Bitis = dateTimeUTC(2026, 10, 22), YarimGun = true, GunSayisi = 0.5, Durum = Ortak.TalepDurumu.Onaylandi, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Tur);
+commit $YarimIzin;
+$Liste = create list of IK_Temel.Calisan;
+add $Calisan to $Liste;
+$Hucreler = call microflow Izin.SUB_Takvim_Hucreler(Yil = 2026, Ay = 10, Calisanlar = $Liste, Detayli = true, Ben = empty);
+$H5 = find $Hucreler where $currentObject/Sira = 105;
+declare $Metin String = $H5/Metin;
+$H20 = find $Hucreler where $currentObject/Sira = 120;
+declare $BekleyenDurum enum Izin.TakvimDurumu = $H20/Durum;
+$H22 = find $Hucreler where $currentObject/Sira = 122;
+declare $Yarim enum Izin.TakvimDurumu = $H22/Durum;
+/
+
+/**
+ * @test Kapsam: calisan kendi biriminin aktiflerini, yonetici ekibini + kendisini gorur; pasif calisan yok
+ * @expect $BirimAdet = 2 and $EkipMi and $EkipAdet = 2 and $UyeEkipMi = false and $UyeAdet = 2
+ */
+$B1 = create IK_Temel.Birim (Ad = 'Test takvim birimi 1', Kod = 'TSTTB1');
+commit $B1;
+$B2 = create IK_Temel.Birim (Ad = 'Test takvim birimi 2', Kod = 'TSTTB2');
+commit $B2;
+$Yonetici = create IK_Temel.Calisan (SicilNo = 'TSTTK3', Ad = 'Yon', Soyad = 'Etici', Aktif = true, IK_Temel.Calisan_Birim = $B1);
+commit $Yonetici;
+$Uye = create IK_Temel.Calisan (SicilNo = 'TSTTK4', Ad = 'Ek', Soyad = 'Ip', Aktif = true, IK_Temel.Calisan_Birim = $B2, IK_Temel.Calisan_Yonetici = $Yonetici);
+commit $Uye;
+$Komsu = create IK_Temel.Calisan (SicilNo = 'TSTTK5', Ad = 'Kom', Soyad = 'Su', Aktif = true, IK_Temel.Calisan_Birim = $B2);
+commit $Komsu;
+$Pasif = create IK_Temel.Calisan (SicilNo = 'TSTTK6', Ad = 'Pa', Soyad = 'Sif', Aktif = false, IK_Temel.Calisan_Birim = $B2);
+commit $Pasif;
+$EkipMi = call microflow Izin.SUB_Takvim_EkipMi(Ben = $Yonetici);
+$Ekip = call microflow Izin.SUB_Takvim_Calisanlar(Ben = $Yonetici, IKMi = false, EkipMi = $EkipMi, Birim = empty);
+$EkipAdet = count $Ekip;
+$UyeEkipMi = call microflow Izin.SUB_Takvim_EkipMi(Ben = $Uye);
+$UyeListesi = call microflow Izin.SUB_Takvim_Calisanlar(Ben = $Uye, IKMi = false, EkipMi = $UyeEkipMi, Birim = empty);
+$UyeAdet = count $UyeListesi;
+$BirimListesi = call microflow Izin.SUB_Takvim_Calisanlar(Ben = empty, IKMi = true, EkipMi = false, Birim = $B2);
+$BirimAdet = count $BirimListesi;
+/
+
+/**
+ * @test Izin listesi: calisan gorunumunde yalnizca onaylilar ve ayrinti bos; detayli gorunumde tur ve durum
+ * @expect $DuzAdet = 1 and $DuzAyrinti = '' and $DetayAdet = 2 and $DetayAyrinti = ' · Test türü · Onaylandı'
+ */
+$Tur = create Izin.IzinTuru (Ad = 'Test türü', YillikIzinMi = false, UcretliMi = true, BelgeGerekli = false, IKOnayiGerekli = false, MaksGun = 30);
+commit $Tur;
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTTK7', Ad = 'Takvim', Soyad = 'Yedi', Aktif = true, IseGirisTarihi = dateTimeUTC(2020, 1, 1));
+commit $Calisan;
+$Onayli = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 10, 5), Bitis = dateTimeUTC(2026, 10, 6), YarimGun = false, GunSayisi = 2, Durum = Ortak.TalepDurumu.Onaylandi, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Tur);
+commit $Onayli;
+$Bekleyen = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2026, 10, 20), Bitis = dateTimeUTC(2026, 10, 20), YarimGun = false, GunSayisi = 1, Durum = Ortak.TalepDurumu.Bekliyor, Izin.IzinTalebi_Calisan = $Calisan, Izin.IzinTalebi_IzinTuru = $Tur);
+commit $Bekleyen;
+$Liste = create list of IK_Temel.Calisan;
+add $Calisan to $Liste;
+$Duz = call microflow Izin.SUB_Takvim_IzinListesi(Yil = 2026, Ay = 10, Calisanlar = $Liste, Detayli = false);
+$DuzAdet = count $Duz;
+$DuzIlk = head $Duz;
+declare $DuzAyrinti String = $DuzIlk/Ayrinti;
+$Detay = call microflow Izin.SUB_Takvim_IzinListesi(Yil = 2026, Ay = 10, Calisanlar = $Liste, Detayli = true);
+$DetayAdet = count $Detay;
+$DetayIlk = head $Detay;
+declare $DetayAyrinti String = $DetayIlk/Ayrinti;
+/

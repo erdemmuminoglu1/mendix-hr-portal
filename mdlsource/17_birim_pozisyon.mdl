@@ -1,0 +1,460 @@
+mdl 1;
+-- Birim ve Pozisyon tanim sayfalari (IK). Liste + ekle/duzenle popup'i + sil.
+-- Birim ve Pozisyon yalnizca bu microflow'larla olusur / silinir (03_guvenlik.mdl); IK popup'ta alanlari yazar.
+-- Kullanimdaki bir birim / pozisyon silinmez (calisan, pozisyon, alt birim, duyuru hedefi, gorev tanimi).
+
+-- ===================== Dogrulama (VAL_) =====================
+
+/**
+ * Birim dogrulamasi: ad zorunlu; kod doluysa benzersiz; ust birim kendisi ya da kendi alt birimi olamaz
+ * (dort kademeye kadar kontrol edilir).
+ * @param $Birim Birim
+ * @returns true ise gecerli
+ */
+create or modify microflow "IK_Temel"."VAL_Birim_Kaydet" (
+  $Birim: IK_Temel.Birim
+)
+returns Boolean as $Gecerli
+folder 'Dogrulama'
+begin
+  declare $Gecerli Boolean = true;
+  if trim($Birim/Ad) = '' then
+    set $Gecerli = false;
+    validation feedback $Birim/Ad message 'Birim adını giriniz.';
+  end if;
+  if trim($Birim/Kod) != '' then
+    declare $Kod String = trim($Birim/Kod);
+    retrieve $AyniKod from IK_Temel.Birim where [Kod = $Kod and id != $Birim] first;
+    if $AyniKod != empty then
+      set $Gecerli = false;
+      validation feedback $Birim/Kod message 'Bu kod {1} birimi için kullanılıyor.' with ({1} = $AyniKod/Ad);
+    end if;
+  end if;
+  retrieve $Ust from $Birim/IK_Temel.Birim_UstBirim;
+  if $Ust != empty then
+    if $Ust = $Birim then
+      set $Gecerli = false;
+      validation feedback $Birim/IK_Temel.Birim_UstBirim message 'Birim kendisinin üst birimi olamaz.';
+    else
+      retrieve $AltBirim from IK_Temel.Birim
+        where [id = $Ust]
+              [IK_Temel.Birim_UstBirim = $Birim
+               or IK_Temel.Birim_UstBirim/IK_Temel.Birim/IK_Temel.Birim_UstBirim = $Birim
+               or IK_Temel.Birim_UstBirim/IK_Temel.Birim/IK_Temel.Birim_UstBirim/IK_Temel.Birim/IK_Temel.Birim_UstBirim = $Birim]
+        first;
+      if $AltBirim != empty then
+        set $Gecerli = false;
+        validation feedback $Birim/IK_Temel.Birim_UstBirim message 'Seçilen birim bu birimin alt birimi; üst birim olamaz.';
+      end if;
+    end if;
+  end if;
+  return $Gecerli;
+end;
+
+/**
+ * Pozisyon dogrulamasi: ad zorunlu; kod doluysa benzersiz.
+ * @param $Pozisyon Pozisyon
+ * @returns true ise gecerli
+ */
+create or modify microflow "IK_Temel"."VAL_Pozisyon_Kaydet" (
+  $Pozisyon: IK_Temel.Pozisyon
+)
+returns Boolean as $Gecerli
+folder 'Dogrulama'
+begin
+  declare $Gecerli Boolean = true;
+  if trim($Pozisyon/Ad) = '' then
+    set $Gecerli = false;
+    validation feedback $Pozisyon/Ad message 'Pozisyon adını giriniz.';
+  end if;
+  if trim($Pozisyon/Kod) != '' then
+    declare $Kod String = trim($Pozisyon/Kod);
+    retrieve $AyniKod from IK_Temel.Pozisyon where [Kod = $Kod and id != $Pozisyon] first;
+    if $AyniKod != empty then
+      set $Gecerli = false;
+      validation feedback $Pozisyon/Kod message 'Bu kod {1} pozisyonu için kullanılıyor.' with ({1} = $AyniKod/Ad);
+    end if;
+  end if;
+  return $Gecerli;
+end;
+
+-- ===================== Islemler (SUB_) =====================
+
+/**
+ * Yeni birim (kaydedilmez).
+ * @returns Yeni birim
+ */
+create or modify microflow "IK_Temel"."SUB_Birim_Yeni" ()
+returns IK_Temel.Birim as $Birim
+folder 'Islemler'
+begin
+  $Birim = create IK_Temel.Birim ();
+  return $Birim;
+end;
+
+/**
+ * Birimi kaydeder (ad ve kod kirpilir).
+ * @param $Birim Dogrulanmis birim
+ */
+create or modify microflow "IK_Temel"."SUB_Birim_Kaydet" (
+  $Birim: IK_Temel.Birim
+)
+folder 'Islemler'
+begin
+  change $Birim (Ad = trim($Birim/Ad), Kod = trim($Birim/Kod)) commit refresh;
+end;
+
+/**
+ * Yeni pozisyon (kaydedilmez).
+ * @returns Yeni pozisyon
+ */
+create or modify microflow "IK_Temel"."SUB_Pozisyon_Yeni" ()
+returns IK_Temel.Pozisyon as $Pozisyon
+folder 'Islemler'
+begin
+  $Pozisyon = create IK_Temel.Pozisyon ();
+  return $Pozisyon;
+end;
+
+/**
+ * Pozisyonu kaydeder (ad ve kod kirpilir).
+ * @param $Pozisyon Dogrulanmis pozisyon
+ */
+create or modify microflow "IK_Temel"."SUB_Pozisyon_Kaydet" (
+  $Pozisyon: IK_Temel.Pozisyon
+)
+folder 'Islemler'
+begin
+  change $Pozisyon (Ad = trim($Pozisyon/Ad), Kod = trim($Pozisyon/Kod)) commit refresh;
+end;
+
+/**
+ * Birimi siler; kullanimdaysa silmez ve nedenini dondurur.
+ * @param $Birim Birim
+ * @returns Bos metin: silindi; dolu: silinmeme nedeni
+ */
+create or modify microflow "IK_Temel"."SUB_Birim_Sil" (
+  $Birim: IK_Temel.Birim
+)
+returns String as $Neden
+folder 'Islemler'
+begin
+  declare $Neden String = '';
+  retrieve $Calisan from IK_Temel.Calisan where [IK_Temel.Calisan_Birim = $Birim] first;
+  retrieve $Pozisyon from IK_Temel.Pozisyon where [IK_Temel.Pozisyon_Birim = $Birim] first;
+  retrieve $Alt from IK_Temel.Birim where [IK_Temel.Birim_UstBirim = $Birim] first;
+  retrieve $Duyuru from Icerik.Duyuru where [Icerik.Duyuru_Birim = $Birim] first;
+  if $Calisan != empty then
+    set $Neden = 'Bu birimde çalışan kayıtlı; önce çalışanları başka birime taşıyınız.';
+  elsif $Pozisyon != empty then
+    set $Neden = 'Bu birime bağlı pozisyon var; önce pozisyonların birimini değiştiriniz.';
+  elsif $Alt != empty then
+    set $Neden = 'Bu birimin alt birimleri var; önce alt birimlerin üst birimini değiştiriniz.';
+  elsif $Duyuru != empty then
+    set $Neden = 'Bu birim bir duyurunun hedef kitlesinde; önce duyuruyu düzenleyiniz.';
+  else
+    delete $Birim;
+  end if;
+  return $Neden;
+end;
+
+/**
+ * Pozisyonu siler; kullanimdaysa silmez ve nedenini dondurur.
+ * @param $Pozisyon Pozisyon
+ * @returns Bos metin: silindi; dolu: silinmeme nedeni
+ */
+create or modify microflow "IK_Temel"."SUB_Pozisyon_Sil" (
+  $Pozisyon: IK_Temel.Pozisyon
+)
+returns String as $Neden
+folder 'Islemler'
+begin
+  declare $Neden String = '';
+  retrieve $Calisan from IK_Temel.Calisan where [IK_Temel.Calisan_Pozisyon = $Pozisyon] first;
+  retrieve $Tanim from IK_Temel.GorevTanimi where [IK_Temel.GorevTanimi_Pozisyon = $Pozisyon] first;
+  if $Calisan != empty then
+    set $Neden = 'Bu pozisyonda çalışan kayıtlı; önce çalışanların pozisyonunu değiştiriniz.';
+  elsif $Tanim != empty then
+    set $Neden = 'Bu pozisyonun görev tanımı var; görev tanımı geçmişi korunduğu için pozisyon silinemez.';
+  else
+    delete $Pozisyon;
+  end if;
+  return $Neden;
+end;
+
+-- ===================== Sayfa butonlari (ACT_) ve sayfalar: Birim =====================
+
+/**
+ * Birimi kaydet (Birim_Duzenle popup): yalnizca IK.
+ * @param $Birim Birim
+ */
+create or modify microflow "IK_Temel"."ACT_Birim_Kaydet" (
+  $Birim: IK_Temel.Birim
+)
+folder 'Islemler'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($IKMi) then
+    show message 'Bu işlem için İK yetkisi gerekir.' type Error;
+    return;
+  end if;
+  $Gecerli = call microflow IK_Temel.VAL_Birim_Kaydet(Birim = $Birim);
+  if not($Gecerli) then
+    return;
+  end if;
+  call microflow IK_Temel.SUB_Birim_Kaydet(Birim = $Birim);
+  close page;
+end;
+
+/**
+ * Birimi sil (onayli): yalnizca IK; kullanimdaysa nedeni gosterilir.
+ * @param $Birim Birim
+ */
+create or modify microflow "IK_Temel"."ACT_Birim_Sil" (
+  $Birim: IK_Temel.Birim
+)
+folder 'Islemler'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($IKMi) then
+    show message 'Bu işlem için İK yetkisi gerekir.' type Error;
+    return;
+  end if;
+  $Neden = call microflow IK_Temel.SUB_Birim_Sil(Birim = $Birim);
+  if $Neden != '' then
+    show message $Neden type Warning;
+  end if;
+end;
+
+/** Birim ekle / duzenle (IK, popup). */
+create or modify page "IK_Temel"."Birim_Duzenle" folder 'Sayfa/IK' (
+  Title: 'Birim',
+  Layout: Atlas_Core.PopupLayout,
+  PopupResizable: true,
+  PopupCloseAction: btnBirimVazgec,
+  Params: ( $Birim: IK_Temel.Birim )
+) {
+  layoutgrid lgBirim {
+    row {
+      column (DesktopWidth: AutoFill) {
+        dataview dvBirim (DataSource: $Birim) {
+          textbox tbBirimAd (Label: 'Ad', Attribute: Ad)
+          textbox tbBirimKod (Label: 'Kod', Attribute: Kod)
+          combobox cbBirimUst (Label: 'Üst birim', Association: Birim_UstBirim, DataSource: database IK_Temel.Birim, CaptionAttribute: Ad)
+          footer {
+            actionbutton btnBirimKaydet (
+              Caption: 'Kaydet',
+              Action: call microflow IK_Temel.ACT_Birim_Kaydet(Birim = $Birim),
+              ButtonStyle: Primary
+            )
+            actionbutton btnBirimVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Yeni birim (kaydedilmez) ve Birim_Duzenle popup'i. */
+create or modify microflow "IK_Temel"."ACT_Birim_Yeni" ()
+folder 'Islemler'
+begin
+  $Birim = call microflow IK_Temel.SUB_Birim_Yeni();
+  show page IK_Temel.Birim_Duzenle (Birim = $Birim);
+end;
+
+/** Birimler (IK). */
+create or modify page "IK_Temel"."Birim_Overview" folder 'Sayfa/IK' (
+  Title: 'Birimler',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'birimler'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnBirimlerBaslik (Class: 'pageheader') {
+          dynamictext txtBirimlerBaslik (Content: 'Birimler', RenderMode: H2, Class: 'pageheader-title')
+        }
+        datagrid dgBirimler (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from IK_Temel.Birim sort by Ad asc,
+          onClick: show page IK_Temel.Birim_Duzenle(Birim = $currentObject)
+        ) {
+          controlbar {
+            actionbutton btnBirimYeni (
+              Caption: 'Yeni birim',
+              Action: call microflow IK_Temel.ACT_Birim_Yeni,
+              ButtonStyle: Primary,
+              Icon: 'Atlas_Core.Atlas_Filled.add',
+              DesignProperties: ('Spacing': ('margin-bottom': 'S'))
+            )
+          }
+          column (Attribute: Ad, Caption: 'Ad') {
+            textfilter tfBirimAd
+          }
+          column (Attribute: Kod, Caption: 'Kod') {
+            textfilter tfBirimKod
+          }
+          column (Attribute: Birim_UstBirim/Ad, Caption: 'Üst birim') {
+            textfilter tfBirimUst
+          }
+          column (Attribute: Ad, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+            linkbutton lbBirimDuzenle (Action: show page IK_Temel.Birim_Duzenle(Birim = $currentObject), Icon: 'Atlas_Core.Atlas_Filled.pencil')
+            linkbutton lbBirimSil (
+              Action: call microflow IK_Temel.ACT_Birim_Sil(Birim = $currentObject) with (
+                Confirmation: 'Bu birimi silmek istiyor musunuz?', ProceedCaption: 'Sil', CancelCaption: 'Vazgeç'),
+              Icon: 'Atlas_Core.Atlas_Filled.trash-can',
+              DesignProperties: ('Spacing': ('margin-left': 'M'))
+            )
+          }
+        }
+      }
+    }
+  }
+};
+
+-- ===================== Sayfa butonlari (ACT_) ve sayfalar: Pozisyon =====================
+
+/**
+ * Pozisyonu kaydet (Pozisyon_Duzenle popup): yalnizca IK.
+ * @param $Pozisyon Pozisyon
+ */
+create or modify microflow "IK_Temel"."ACT_Pozisyon_Kaydet" (
+  $Pozisyon: IK_Temel.Pozisyon
+)
+folder 'Islemler'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($IKMi) then
+    show message 'Bu işlem için İK yetkisi gerekir.' type Error;
+    return;
+  end if;
+  $Gecerli = call microflow IK_Temel.VAL_Pozisyon_Kaydet(Pozisyon = $Pozisyon);
+  if not($Gecerli) then
+    return;
+  end if;
+  call microflow IK_Temel.SUB_Pozisyon_Kaydet(Pozisyon = $Pozisyon);
+  close page;
+end;
+
+/**
+ * Pozisyonu sil (onayli): yalnizca IK; kullanimdaysa nedeni gosterilir.
+ * @param $Pozisyon Pozisyon
+ */
+create or modify microflow "IK_Temel"."ACT_Pozisyon_Sil" (
+  $Pozisyon: IK_Temel.Pozisyon
+)
+folder 'Islemler'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($IKMi) then
+    show message 'Bu işlem için İK yetkisi gerekir.' type Error;
+    return;
+  end if;
+  $Neden = call microflow IK_Temel.SUB_Pozisyon_Sil(Pozisyon = $Pozisyon);
+  if $Neden != '' then
+    show message $Neden type Warning;
+  end if;
+end;
+
+/** Pozisyon ekle / duzenle (IK, popup). */
+create or modify page "IK_Temel"."Pozisyon_Duzenle" folder 'Sayfa/IK' (
+  Title: 'Pozisyon',
+  Layout: Atlas_Core.PopupLayout,
+  PopupResizable: true,
+  PopupCloseAction: btnPozisyonVazgec,
+  Params: ( $Pozisyon: IK_Temel.Pozisyon )
+) {
+  layoutgrid lgPozisyon {
+    row {
+      column (DesktopWidth: AutoFill) {
+        dataview dvPozisyon (DataSource: $Pozisyon) {
+          textbox tbPozisyonAd (Label: 'Ad', Attribute: Ad)
+          textbox tbPozisyonKod (Label: 'Kod', Attribute: Kod)
+          combobox cbPozisyonBirim (Label: 'Birim', Association: Pozisyon_Birim, DataSource: database IK_Temel.Birim, CaptionAttribute: Ad)
+          footer {
+            actionbutton btnPozisyonKaydet (
+              Caption: 'Kaydet',
+              Action: call microflow IK_Temel.ACT_Pozisyon_Kaydet(Pozisyon = $Pozisyon),
+              ButtonStyle: Primary
+            )
+            actionbutton btnPozisyonVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Yeni pozisyon (kaydedilmez) ve Pozisyon_Duzenle popup'i. */
+create or modify microflow "IK_Temel"."ACT_Pozisyon_Yeni" ()
+folder 'Islemler'
+begin
+  $Pozisyon = call microflow IK_Temel.SUB_Pozisyon_Yeni();
+  show page IK_Temel.Pozisyon_Duzenle (Pozisyon = $Pozisyon);
+end;
+
+/** Pozisyonlar (IK). */
+create or modify page "IK_Temel"."Pozisyon_Overview" folder 'Sayfa/IK' (
+  Title: 'Pozisyonlar',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'pozisyonlar'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnPozisyonlarBaslik (Class: 'pageheader') {
+          dynamictext txtPozisyonlarBaslik (Content: 'Pozisyonlar', RenderMode: H2, Class: 'pageheader-title')
+        }
+        datagrid dgPozisyonlar (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from IK_Temel.Pozisyon sort by Ad asc,
+          onClick: show page IK_Temel.Pozisyon_Duzenle(Pozisyon = $currentObject)
+        ) {
+          controlbar {
+            actionbutton btnPozisyonYeni (
+              Caption: 'Yeni pozisyon',
+              Action: call microflow IK_Temel.ACT_Pozisyon_Yeni,
+              ButtonStyle: Primary,
+              Icon: 'Atlas_Core.Atlas_Filled.add',
+              DesignProperties: ('Spacing': ('margin-bottom': 'S'))
+            )
+          }
+          column (Attribute: Ad, Caption: 'Ad') {
+            textfilter tfPozisyonAd
+          }
+          column (Attribute: Kod, Caption: 'Kod') {
+            textfilter tfPozisyonKod
+          }
+          column (Attribute: Pozisyon_Birim/Ad, Caption: 'Birim') {
+            textfilter tfPozisyonBirim
+          }
+          column (Attribute: Ad, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+            linkbutton lbPozisyonDuzenle (Action: show page IK_Temel.Pozisyon_Duzenle(Pozisyon = $currentObject), Icon: 'Atlas_Core.Atlas_Filled.pencil')
+            linkbutton lbPozisyonSil (
+              Action: call microflow IK_Temel.ACT_Pozisyon_Sil(Pozisyon = $currentObject) with (
+                Confirmation: 'Bu pozisyonu silmek istiyor musunuz?', ProceedCaption: 'Sil', CancelCaption: 'Vazgeç'),
+              Icon: 'Atlas_Core.Atlas_Filled.trash-can',
+              DesignProperties: ('Spacing': ('margin-left': 'M'))
+            )
+          }
+        }
+      }
+    }
+  }
+};
+
+-- ===================== Erisimler =====================
+grant execute on microflow IK_Temel.ACT_Birim_Yeni to IK_Temel.IKUzmani;
+grant execute on microflow IK_Temel.ACT_Birim_Kaydet to IK_Temel.IKUzmani;
+grant execute on microflow IK_Temel.ACT_Birim_Sil to IK_Temel.IKUzmani;
+grant execute on microflow IK_Temel.ACT_Pozisyon_Yeni to IK_Temel.IKUzmani;
+grant execute on microflow IK_Temel.ACT_Pozisyon_Kaydet to IK_Temel.IKUzmani;
+grant execute on microflow IK_Temel.ACT_Pozisyon_Sil to IK_Temel.IKUzmani;
+
+grant view on page IK_Temel.Birim_Overview to IK_Temel.IKUzmani;
+grant view on page IK_Temel.Birim_Duzenle to IK_Temel.IKUzmani;
+grant view on page IK_Temel.Pozisyon_Overview to IK_Temel.IKUzmani;
+grant view on page IK_Temel.Pozisyon_Duzenle to IK_Temel.IKUzmani;

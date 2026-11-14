@@ -1,0 +1,110 @@
+mdl 1;
+-- duyuru okuma oranlari. View entity (OQL) + IK sayfasi.
+-- Hedef = Duyuru_Hedef (hedef kitle, kayit/degisiklikte hesaplanir), Okuyan = guncel surumu (Gecerli) okuyan farkli calisan.
+-- Gorunurluk: yalnizca IK (Icerik.IKUzmani).
+
+/**
+ * Rapor c ham gorunum: iki kolun birlesimi. Hedef kolu duyuru basina hedef kitleyi, Okuyan kolu yalnizca guncel
+ * surumu (Gecerli) okuyan calisanlari sayar; her kolda digeri "n - n" = 0 olarak verilir (toplanabilen ifade).
+ */
+create or modify view entity Icerik."RaporDuyuruOkumaHam" (
+  "Baslik": String(200),
+  "Kategori": Enumeration(Icerik.DuyuruKategori),
+  "ZorunluOkuma": Boolean,
+  "Surum": Integer,
+  "YayinTarihi": DateTime,
+  "SonOkumaTarihi": DateTime,
+  "Hedef": Integer,
+  "Okuyan": Integer
+) as (
+  select d.Baslik as Baslik, d.Kategori as Kategori, d.ZorunluOkuma as ZorunluOkuma, d.Surum as Surum,
+    d.YayinTarihi as YayinTarihi, d.SonOkumaTarihi as SonOkumaTarihi,
+    count(h.SicilNo) as Hedef, count(h.SicilNo) - count(h.SicilNo) as Okuyan
+  from Icerik.Duyuru as d
+  left join d/Icerik.Duyuru_Hedef/IK_Temel.Calisan as h
+  group by d.Baslik, d.Kategori, d.ZorunluOkuma, d.Surum, d.YayinTarihi, d.SonOkumaTarihi
+  union all
+  select d.Baslik as Baslik, d.Kategori as Kategori, d.ZorunluOkuma as ZorunluOkuma, d.Surum as Surum,
+    d.YayinTarihi as YayinTarihi, d.SonOkumaTarihi as SonOkumaTarihi,
+    count(kc.SicilNo) - count(kc.SicilNo) as Hedef, count(distinct kc.SicilNo) as Okuyan
+  from Icerik.OkumaKaydi as k
+  join k/Icerik.OkumaKaydi_Duyuru/Icerik.Duyuru as d
+  join k/Icerik.OkumaKaydi_Calisan/IK_Temel.Calisan as kc
+  where k.Gecerli = true
+  group by d.Baslik, d.Kategori, d.ZorunluOkuma, d.Surum, d.YayinTarihi, d.SonOkumaTarihi
+);
+
+/** Rapor c: duyuru basina hedef kitle ve okuyan sayisi (ham gorunumun toplami). */
+create or modify view entity Icerik."RaporDuyuruOkuma" (
+  "Baslik": String(200),
+  "Kategori": Enumeration(Icerik.DuyuruKategori),
+  "ZorunluOkuma": Boolean,
+  "Surum": Integer,
+  "YayinTarihi": DateTime,
+  "SonOkumaTarihi": DateTime,
+  "Hedef": Integer,
+  "Okuyan": Integer
+) as (
+  select r.Baslik as Baslik, r.Kategori as Kategori, r.ZorunluOkuma as ZorunluOkuma, r.Surum as Surum,
+    r.YayinTarihi as YayinTarihi, r.SonOkumaTarihi as SonOkumaTarihi,
+    sum(r.Hedef) as Hedef, sum(r.Okuyan) as Okuyan
+  from Icerik.RaporDuyuruOkumaHam as r
+  group by r.Baslik, r.Kategori, r.ZorunluOkuma, r.Surum, r.YayinTarihi, r.SonOkumaTarihi
+);
+
+grant read * on entity Icerik.RaporDuyuruOkuma to Icerik.IKUzmani;
+grant read * on entity Icerik.RaporDuyuruOkumaHam to Icerik.IKUzmani;
+
+/** Rapor tablosunu Excel'e aktarir (Data Widgets: Export_To_Excel; tablonun gorunen filtre/siralamasiyla). */
+create or modify nanoflow Icerik."NF_Rapor_DuyuruOkuma_Excel" ()
+folder 'Rapor'
+begin
+  call javascript action DataWidgets.Export_To_Excel (datagridName = 'dgRaporDuyuru', fileName = 'duyuru_okuma_oranlari', sheetName = 'Rapor', includeColumnHeaders = true, chunkSize = 200);
+end;
+grant execute on nanoflow Icerik.NF_Rapor_DuyuruOkuma_Excel to Icerik.IKUzmani;
+
+/** Rapor c sayfasi: duyuru okuma oranlari. */
+create or modify page "Icerik"."Rapor_DuyuruOkumaOranlari" folder 'Sayfa/Rapor' (
+  Title: 'Rapor: duyuru okuma oranları',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'rapor-duyuru-okuma'
+) {
+  layoutgrid lgRaporDuyuru {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnRaporDuyuruBaslik (Class: 'pageheader') {
+          dynamictext txtRaporDuyuruBaslik (Content: 'Duyuru okuma oranları', RenderMode: H2, Class: 'pageheader-title')
+        }
+        dynamictext txtRaporDuyuruAciklama (Content: 'Oran = duyurunun güncel sürümünü okuyan çalışan / hedef kitle. Sürüm değişince eski okumalar sayılmaz.', RenderMode: Paragraph)
+        actionbutton btnExcelDuyuru (Caption: 'Excel''e aktar', Action: call nanoflow Icerik.NF_Rapor_DuyuruOkuma_Excel)
+        datagrid dgRaporDuyuru (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from Icerik.RaporDuyuruOkuma sort by YayinTarihi desc
+        ) {
+          column (Attribute: Baslik, Caption: 'Duyuru') {
+            textfilter tfRaporDuyuruBaslik
+          }
+          column (Attribute: Kategori, Caption: 'Kategori') {
+            dropdownfilter ddfRaporDuyuruKategori (emptySelectionCaption: 'Seç')
+          }
+          column (Attribute: ZorunluOkuma, Caption: 'Zorunlu okuma', ShowContentAs: customContent) {
+            dynamictext txtRaporDuyuruZorunlu (Content: '{1}', ContentParams: ({1} = if $currentObject/ZorunluOkuma then 'Evet' else 'Hayır'))
+            dropdownfilter ddfRaporDuyuruZorunlu (emptySelectionCaption: 'Seç')
+          }
+          column (Attribute: Surum, Caption: 'Sürüm')
+          column (Attribute: SonOkumaTarihi, Caption: 'Son okuma tarihi', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = SonOkumaTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy'))) {
+            datefilter dfRaporDuyuruSon
+          }
+          column (Attribute: Hedef, Caption: 'Hedef kitle')
+          column (Attribute: Okuyan, Caption: 'Okuyan')
+          column (Caption: 'Okuma oranı', ShowContentAs: customContent) {
+            dynamictext txtRaporDuyuruOran (Content: '{1}', ContentParams: ({1} = if $currentObject/Hedef = 0 then '–' else toString(floor($currentObject/Okuyan * 100 div $currentObject/Hedef)) + ' %'))
+          }
+        }
+      }
+    }
+  }
+};
+
+grant view on page Icerik.Rapor_DuyuruOkumaOranlari to Icerik.IKUzmani;

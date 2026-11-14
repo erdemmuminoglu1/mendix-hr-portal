@@ -1,0 +1,302 @@
+mdl 1;
+-- Enumeration, entity, attribute ve iliskiler (docs/GEREKSINIMLER.md, veri modeli)
+
+-- ===================== Enumerationlar =====================
+create or modify enumeration "Ortak"."TalepDurumu" (
+  "Taslak" 'Taslak',
+  "Bekliyor" 'Bekliyor',
+  "YoneticiOnayladi" 'Yönetici Onayladı',
+  "Onaylandi" 'Onaylandı',
+  "Reddedildi" 'Reddedildi',
+  "IptalEdildi" 'İptal Edildi'
+);
+
+create or modify enumeration "IK_Temel"."YakaTipi" (
+  "BeyazYaka" 'Beyaz Yaka',
+  "MaviYaka" 'Mavi Yaka'
+);
+
+create or modify enumeration "IK_Temel"."Lokasyon" (
+  "Izmir" 'İzmir (Çiğli Merkez)',
+  "Manisa" 'Manisa (OSB Fabrika)'
+);
+
+create or modify enumeration "IK_Temel"."HareketTuru" (
+  "IseGiris" 'İşe Giriş',
+  "Terfi" 'Terfi',
+  "BirimDegisikligi" 'Birim Değişikliği',
+  "UnvanDegisikligi" 'Unvan Değişikliği',
+  "UcretDegisikligi" 'Ücret Değişikliği',
+  "Cikis" 'Çıkış'
+);
+
+create or modify enumeration "Belge"."BelgeTuru" (
+  "CalismaBelgesi" 'Çalışma Belgesi',
+  "MaasYazisi" 'Maaş Yazısı',
+  "SGKDokumu" 'SGK Dökümü',
+  "Diger" 'Diğer'
+);
+
+create or modify enumeration "Belge"."BelgeTalepDurumu" (
+  "Bekliyor" 'Bekliyor',
+  "Hazirlandi" 'Hazırlandı',
+  "TeslimEdildi" 'Teslim Edildi',
+  "Reddedildi" 'Reddedildi'
+);
+
+create or modify enumeration "Belge"."OzlukBelgeTuru" (
+  "Kimlik" 'Kimlik Fotokopisi',
+  "Diploma" 'Diploma',
+  "SaglikRaporu" 'Sağlık Raporu',
+  "AdliSicil" 'Adli Sicil Kaydı',
+  "IsSozlesmesi" 'İş Sözleşmesi',
+  "Ikametgah" 'İkametgah',
+  "Diger" 'Diğer'
+);
+
+create or modify enumeration "Belge"."DegisiklikAlani" (
+  "Adres" 'Adres',
+  "Telefon" 'Telefon',
+  "Banka" 'IBAN',
+  "AcilDurumKisisi" 'Acil Durum Kişisi',
+  "AcilDurumTelefon" 'Acil Durum Telefonu'
+);
+
+/** Faz 1 Parca 2: toplu bordro yuklemede bir dosyanin eslesmeme nedeni */
+create or modify enumeration "Bordro"."EslesmemeNedeni" (
+  "GecersizAd" 'Geçersiz dosya adı',
+  "SicilBulunamadi" 'Sicil bulunamadı',
+  "PdfDegil" 'PDF değil'
+);
+
+create or modify enumeration "Icerik"."DuyuruKategori" (
+  "Duyuru" 'Duyuru',
+  "Politika" 'Politika',
+  "SSS" 'SSS',
+  "Form" 'Form'
+);
+
+-- ===================== IK_Temel =====================
+/** Organizasyon birimi (Genel Mudurluk, IK, Uretim ...) */
+create or modify persistent entity "IK_Temel"."Birim" (
+  "Ad": String(100) not null,
+  "Kod": String(20)
+);
+
+/** Pozisyon / unvan */
+create or modify persistent entity "IK_Temel"."Pozisyon" (
+  "Ad": String(100) not null,
+  "Kod": String(20)
+);
+
+/** Pozisyona ait versiyonlu gorev tanimi */
+create or modify persistent entity "IK_Temel"."GorevTanimi" (
+  "Amac": String(unlimited),
+  "Sorumluluklar": String(unlimited),
+  "Yetkinlikler": String(unlimited),
+  "Versiyon": Integer default 1,
+  "GecerlilikTarihi": DateTime not localized
+);
+
+/** Calisan ana kaydi */
+create or modify persistent entity "IK_Temel"."Calisan" (
+  "SicilNo": String(20) not null unique error message 'Bu sicil numarası zaten kullanılıyor.',
+  "Ad": String(100),
+  "Soyad": String(100),
+  "Eposta": String(200),
+  "Telefon": String(30),
+  "DogumTarihi": DateTime not localized,
+  "IseGirisTarihi": DateTime not localized,
+  "YakaTipi": Enumeration(IK_Temel.YakaTipi),
+  "Lokasyon": Enumeration(IK_Temel.Lokasyon),
+  "Aktif": Boolean default true,
+  /** Faz 1 Parca 2: bilgi degisikligi talebiyle guncellenen alanlar */
+  "Adres": String(500),
+  "IBAN": String(34),
+  "AcilDurumKisisi": String(200),
+  "AcilDurumTelefon": String(30)
+);
+
+/** Calisan ozluk hareketleri (ise giris, terfi, cikis ...) */
+create or modify persistent entity "IK_Temel"."CalisanHareketi" (
+  "HareketTuru": Enumeration(IK_Temel.HareketTuru),
+  "Tarih": DateTime not localized,
+  "EskiDeger": String(500),
+  "YeniDeger": String(500),
+  "Aciklama": String(2000)
+);
+
+-- ===================== Izin =====================
+create or modify persistent entity "Izin"."IzinTuru" (
+  "Ad": String(100) not null,
+  "YillikIzinMi": Boolean default false,
+  "UcretliMi": Boolean default true,
+  "BelgeGerekli": Boolean default false,
+  "IKOnayiGerekli": Boolean default false,
+  "MaksGun": Integer,
+  /** Faz 1: true ise talep gecmis tarihli olabilir (raporlu izin) */
+  "GecmisTarihliOlabilir": Boolean default false
+);
+
+create or modify persistent entity "Izin"."IzinTalebi" (
+  "Baslangic": DateTime not localized,
+  "Bitis": DateTime not localized,
+  "YarimGun": Boolean default false,
+  "GunSayisi": Decimal,
+  "Aciklama": String(2000),
+  "Durum": Enumeration(Ortak.TalepDurumu) default 'Taslak',
+  "RetGerekcesi": String(2000),
+  "TalepTarihi": DateTime,
+  /** Faz 2 P3: yonetici onayinin zamani (izin formunda gosterilir) */
+  "YoneticiOnayTarihi": DateTime,
+  /** Faz 2 P3: son onayin (Onaylandi) zamani; yonetici son onaylayansa YoneticiOnayTarihi ile ayni */
+  "OnayTarihi": DateTime
+);
+
+create or modify persistent entity "Izin"."IzinBakiyesi" (
+  "Yil": Integer,
+  "HakEdilen": Decimal,
+  "Kullanilan": Decimal,
+  "Devreden": Decimal
+);
+
+create or modify persistent entity "Izin"."ResmiTatil" (
+  "Tarih": DateTime not localized,
+  "Ad": String(100),
+  "YarimGun": Boolean default false
+);
+
+-- ===================== Bordro =====================
+/** Aylik bordro dosyasi */
+create or modify persistent entity "Bordro"."Bordro" extends System.FileDocument (
+  "Yil": Integer,
+  "Ay": Integer,
+  "YuklenmeTarihi": DateTime,
+  /** Faz 1 Parca 2: calisan ilk indirdiginde true ("Yeni" etiketi) */
+  "Indirildi": Boolean default false,
+  /** Faz 1 Parca 2: gosterim icin donem adi (or. 'Ekim 2026'); yuklemede SUB_Bordro_DonemAdi ile dolar */
+  "DonemAdi": String(30)
+);
+
+/** Faz 1 Parca 2: IK'nin yukledigi bordro ZIP'i ve toplu yukleme sonucu */
+create or modify persistent entity "Bordro"."BordroYukleme" extends System.FileDocument (
+  "YuklemeTarihi": DateTime,
+  "ToplamDosya": Integer default 0,
+  "Eslesen": Integer default 0,
+  "Degistirilen": Integer default 0,
+  "Eslesmeyen": Integer default 0
+);
+
+/** Faz 1 Parca 2: toplu yuklemede eslesmeyen dosya ve nedeni */
+create or modify persistent entity "Bordro"."YuklemeHatasi" (
+  "DosyaAdi": String(400),
+  "Neden": Enumeration(Bordro.EslesmemeNedeni)
+);
+
+-- ===================== Belge =====================
+create or modify persistent entity "Belge"."BelgeTalebi" (
+  "BelgeTuru": Enumeration(Belge.BelgeTuru),
+  "Aciklama": String(2000),
+  "Durum": Enumeration(Belge.BelgeTalepDurumu) default 'Bekliyor',
+  "TalepTarihi": DateTime,
+  "TeslimTarihi": DateTime,
+  /** Faz 1 Parca 2 */
+  "HazirlanmaTarihi": DateTime,
+  "RetGerekcesi": String(2000)
+);
+
+/** Faz 1 Parca 2: IK'nin belge talebine yukledigi hazir belge */
+create or modify persistent entity "Belge"."HazirBelge" extends System.FileDocument (
+);
+
+/** Faz 2 P3: onaylanmis izin talebi icin uretilen PDF izin formu (indirilince silinir; IzinFormu_User = ureten) */
+create or modify persistent entity "Izin"."IzinFormu" extends System.FileDocument (
+);
+
+/** Ozluk dosyasi belgesi (KVKK: ozel nitelikli olabilir) */
+create or modify persistent entity "Belge"."OzlukBelgesi" extends System.FileDocument (
+  "BelgeTuru": Enumeration(Belge.OzlukBelgeTuru),
+  "OzelNitelikli": Boolean default false,
+  "GecerlilikTarihi": DateTime not localized
+);
+
+create or modify persistent entity "Belge"."BilgiDegisiklikTalebi" (
+  "Alan": Enumeration(Belge.DegisiklikAlani),
+  "EskiDeger": String(500),
+  "YeniDeger": String(500),
+  "Durum": Enumeration(Ortak.TalepDurumu) default 'Bekliyor',
+  /** Faz 1 Parca 2 */
+  "TalepTarihi": DateTime,
+  "KararTarihi": DateTime,
+  "RetGerekcesi": String(2000)
+);
+
+-- ===================== Icerik =====================
+create or modify persistent entity "Icerik"."Duyuru" (
+  "Baslik": String(200) not null,
+  "Icerik": String(unlimited),
+  "YayinTarihi": DateTime,
+  "BitisTarihi": DateTime,
+  "Kategori": Enumeration(Icerik.DuyuruKategori) default 'Duyuru',
+  "ZorunluOkuma": Boolean default false,
+  /** Faz 2 P2: hedefleme (bos = kisit yok; dolu olcutler VE ile birlesir) */
+  "HedefLokasyon": Enumeration(IK_Temel.Lokasyon),
+  "HedefYakaTipi": Enumeration(IK_Temel.YakaTipi),
+  /** Faz 2 P2: true ise gorunurluk Duyuru_Hedef listesine gore (kaydederken hesaplanir) */
+  "Hedefli": Boolean default false,
+  /** Faz 2 P2: zorunlu okumanin son tarihi (bos = yok) */
+  "SonOkumaTarihi": DateTime,
+  /** Faz 2 P2: zorunlu duyurunun icerigi degisince artar; eski surumun okuma kayitlari gecersiz olur */
+  "Surum": Integer default 1,
+  "SurumTarihi": DateTime,
+  "SurumIcerigi": String(unlimited)
+);
+
+create or modify persistent entity "Icerik"."OkumaKaydi" (
+  "OkunmaTarihi": DateTime,
+  /** Faz 2 P2: onaylanan duyuru surumu; Gecerli=false ise duyuru sonradan guncellendi */
+  "Surum": Integer default 1,
+  "Gecerli": Boolean default true
+);
+
+-- ===================== Ortak =====================
+create or modify persistent entity "Ortak"."DenetimKaydi" (
+  "Islem": String(100),
+  "Nesne": String(200),
+  "NesneId": String(50),
+  "Tarih": DateTime,
+  "KullaniciAdi": String(200)
+);
+
+-- ===================== Iliskiler =====================
+create or modify association "IK_Temel"."Birim_UstBirim" from "IK_Temel"."Birim" to "IK_Temel"."Birim";
+create or modify association "IK_Temel"."Pozisyon_Birim" from "IK_Temel"."Pozisyon" to "IK_Temel"."Birim";
+create or modify association "IK_Temel"."GorevTanimi_Pozisyon" from "IK_Temel"."GorevTanimi" to "IK_Temel"."Pozisyon";
+create or modify association "IK_Temel"."Calisan_Birim" from "IK_Temel"."Calisan" to "IK_Temel"."Birim";
+create or modify association "IK_Temel"."Calisan_Pozisyon" from "IK_Temel"."Calisan" to "IK_Temel"."Pozisyon";
+create or modify association "IK_Temel"."Calisan_Yonetici" from "IK_Temel"."Calisan" to "IK_Temel"."Calisan";
+create or modify association "IK_Temel"."Calisan_Account" from "IK_Temel"."Calisan" to "Administration"."Account";
+create or modify association "IK_Temel"."CalisanHareketi_Calisan" from "IK_Temel"."CalisanHareketi" to "IK_Temel"."Calisan" on delete cascade;
+
+create or modify association "Izin"."IzinTalebi_Calisan" from "Izin"."IzinTalebi" to "IK_Temel"."Calisan" on delete cascade;
+create or modify association "Izin"."IzinTalebi_IzinTuru" from "Izin"."IzinTalebi" to "Izin"."IzinTuru";
+create or modify association "Izin"."IzinTalebi_Onaylayan" from "Izin"."IzinTalebi" to "IK_Temel"."Calisan";
+-- yonetici onayini veren (IzinTalebi_Onaylayan son karari verendir; IK onayinda uzerine yazilir)
+create or modify association "Izin"."IzinTalebi_YoneticiOnaylayan" from "Izin"."IzinTalebi" to "IK_Temel"."Calisan";
+create or modify association "Izin"."IzinFormu_User" from "Izin"."IzinFormu" to "System"."User" on delete cascade;
+create or modify association "Izin"."IzinBakiyesi_Calisan" from "Izin"."IzinBakiyesi" to "IK_Temel"."Calisan" on delete cascade;
+
+create or modify association "Bordro"."Bordro_Calisan" from "Bordro"."Bordro" to "IK_Temel"."Calisan" on delete cascade;
+create or modify association "Bordro"."YuklemeHatasi_BordroYukleme" from "Bordro"."YuklemeHatasi" to "Bordro"."BordroYukleme" on delete cascade;
+
+create or modify association "Belge"."BelgeTalebi_Calisan" from "Belge"."BelgeTalebi" to "IK_Temel"."Calisan" on delete cascade;
+create or modify association "Belge"."BelgeTalebi_HazirBelge" from "Belge"."BelgeTalebi" to "Belge"."HazirBelge";
+create or modify association "Belge"."OzlukBelgesi_Calisan" from "Belge"."OzlukBelgesi" to "IK_Temel"."Calisan" on delete cascade;
+create or modify association "Belge"."BilgiDegisiklikTalebi_Calisan" from "Belge"."BilgiDegisiklikTalebi" to "IK_Temel"."Calisan" on delete cascade;
+
+create or modify association "Icerik"."Duyuru_Birim" from "Icerik"."Duyuru" to "IK_Temel"."Birim" type ReferenceSet;
+-- pozisyon hedefi ve hesaplanmis hedef kitle (yalnizca Hedefli duyurularda dolu; SUB_Duyuru_HedefleriYenile)
+create or modify association "Icerik"."Duyuru_Pozisyon" from "Icerik"."Duyuru" to "IK_Temel"."Pozisyon" type ReferenceSet;
+create or modify association "Icerik"."Duyuru_Hedef" from "Icerik"."Duyuru" to "IK_Temel"."Calisan" type ReferenceSet;
+create or modify association "Icerik"."OkumaKaydi_Calisan" from "Icerik"."OkumaKaydi" to "IK_Temel"."Calisan" on delete cascade;
+create or modify association "Icerik"."OkumaKaydi_Duyuru" from "Icerik"."OkumaKaydi" to "Icerik"."Duyuru" on delete cascade;

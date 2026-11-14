@@ -1,0 +1,692 @@
+mdl 1;
+-- Bordro modulu — toplu ZIP yukleme, calisanin kendi bordrolari, IK listesi.
+-- Kaynak: bordro yazilimi her ay calisan basina SicilNo_YYYY_AA.pdf uretir (or. KE0014_2026_10.pdf).
+-- Guvenlik (03_guvenlik.mdl): Calisan yalnizca kendi bordrosunu okur; Bordro modulunde Yonetici rolu yok.
+-- Bordro kayitlari yalnizca bu microflow'larla olusur / degisir / silinir.
+
+-- ===================== Ekran yardimci entity'si (kalici degil) =====================
+
+/** SUB_Bordro_DosyaAdiCoz sonucu. */
+create or modify non-persistent entity "Bordro"."DosyaAdiSonucu" (
+  "Gecerli": Boolean default false,
+  "SicilNo": String(20),
+  "Yil": Integer,
+  "Ay": Integer,
+  "Neden": Enumeration(Bordro.EslesmemeNedeni)
+);
+
+-- ===================== Java action =====================
+
+/**
+ * ZIP dosyasini acar; icindeki her dosya icin (klasorler, __MACOSX ve gizli dosyalar haric) icerigi
+ * kaydedilmis, calisana henuz baglanmamis bir Bordro.Bordro nesnesi olusturur. Dosya adi klasor yolu
+ * atilarak yazilir. Dosya adlari UTF-8 okunur; olmazsa IBM857 (Turkce Windows ZIP'leri) denenir.
+ * Sinirlar: ZIP 200 MB, dosya basina 25 MB, en fazla 5000 dosya.
+ */
+create or modify java action "Bordro"."JA_ZipAc"(
+  /** Icerigi yuklenmis ZIP */
+  Yukleme: Bordro.BordroYukleme not null
+) returns list of Bordro.Bordro as $Dosyalar
+as $$
+import com.mendix.core.Core;
+import com.mendix.systemwideinterfaces.core.IMendixObject;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+byte[] zip;
+try (InputStream in = Core.getFileDocumentContent(getContext(), Yukleme.getMendixObject())) {
+	zip = oku(in, ZIP_SINIRI);
+}
+List<Map.Entry<String, byte[]>> girdiler;
+try {
+	girdiler = ac(zip, StandardCharsets.UTF_8);
+} catch (IllegalArgumentException e) {
+	girdiler = ac(zip, Charset.forName("IBM857"));
+}
+List<IMendixObject> sonuc = new ArrayList<>();
+for (Map.Entry<String, byte[]> g : girdiler) {
+	IMendixObject bordro = Core.instantiate(getContext(), "Bordro.Bordro");
+	Core.storeFileDocumentContent(getContext(), bordro, g.getKey(), new ByteArrayInputStream(g.getValue()));
+	sonuc.add(bordro);
+}
+return sonuc;
+$$
+extra code $$
+private static final int ZIP_SINIRI = 200 * 1024 * 1024;
+private static final int DOSYA_SINIRI = 25 * 1024 * 1024;
+private static final int AZAMI_DOSYA = 5000;
+
+private static byte[] oku(java.io.InputStream in, int sinir) throws java.io.IOException {
+	java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+	byte[] tampon = new byte[8192];
+	int n;
+	while ((n = in.read(tampon)) > 0) {
+		if (out.size() + n > sinir) {
+			throw new java.io.IOException("Dosya boyut sınırını aşıyor (" + (sinir / 1024 / 1024) + " MB).");
+		}
+		out.write(tampon, 0, n);
+	}
+	return out.toByteArray();
+}
+
+private static java.util.List<java.util.Map.Entry<String, byte[]>> ac(byte[] zip, java.nio.charset.Charset cs) throws java.io.IOException {
+	java.util.List<java.util.Map.Entry<String, byte[]>> liste = new java.util.ArrayList<>();
+	try (java.util.zip.ZipInputStream zin = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(zip), cs)) {
+		java.util.zip.ZipEntry e;
+		while ((e = zin.getNextEntry()) != null) {
+			String yol = e.getName().replace('\\', '/');
+			if (e.isDirectory() || yol.startsWith("__MACOSX/") || yol.contains("/__MACOSX/")) {
+				continue;
+			}
+			String ad = yol.substring(yol.lastIndexOf('/') + 1);
+			if (ad.isEmpty() || ad.startsWith(".")) {
+				continue;
+			}
+			if (liste.size() >= AZAMI_DOSYA) {
+				throw new java.io.IOException("ZIP en fazla " + AZAMI_DOSYA + " dosya içerebilir.");
+			}
+			liste.add(new java.util.AbstractMap.SimpleEntry<>(ad, oku(zin, DOSYA_SINIRI)));
+		}
+	}
+	return liste;
+}
+$$;
+
+-- ===================== Denetim =====================
+
+/**
+ * Denetim kaydi: Bordro.Bordro uzerindeki islemi SUB_Denetim_Kaydet ile yazar (NesneId = Mendix id).
+ * Kimlik alinamazsa (beklenmez) hata loglanir ve kayit NesneId'siz yazilir.
+ * @param $Bordro Islem yapilan nesne
+ * @param $Islem Islem adi
+ */
+create or modify microflow "Bordro"."SUB_Bordro_Denetle" (
+  $Bordro: Bordro.Bordro,
+  $Islem: String
+)
+folder 'Denetim'
+begin
+  retrieve $Sahip from $Bordro/Bordro.Bordro_Calisan;
+  $NesneId = call java action Ortak.JA_NesneId(Nesne = $Bordro) on error without rollback begin
+    log error node 'Ortak' 'Denetim kaydı için nesne kimliği alınamadı: {1}' with ({1} = $latestError/Message);
+    $DenetimKimliksiz = call microflow Ortak.SUB_Denetim_Kaydet(Islem = $Islem, Nesne = 'Bordro ' + $Sahip/SicilNo + ' ' + $Bordro/DonemAdi, NesneId = '');
+    return;
+  end error;
+  $Denetim = call microflow Ortak.SUB_Denetim_Kaydet(Islem = $Islem, Nesne = 'Bordro ' + $Sahip/SicilNo + ' ' + $Bordro/DonemAdi, NesneId = $NesneId);
+end;
+
+/**
+ * Denetim kaydi: Bordro.BordroYukleme uzerindeki islemi SUB_Denetim_Kaydet ile yazar (NesneId = Mendix id).
+ * Kimlik alinamazsa (beklenmez) hata loglanir ve kayit NesneId'siz yazilir.
+ * @param $Yukleme Islem yapilan nesne
+ * @param $Islem Islem adi
+ */
+create or modify microflow "Bordro"."SUB_Bordro_YuklemeDenetle" (
+  $Yukleme: Bordro.BordroYukleme,
+  $Islem: String
+)
+folder 'Denetim'
+begin
+  $NesneId = call java action Ortak.JA_NesneId(Nesne = $Yukleme) on error without rollback begin
+    log error node 'Ortak' 'Denetim kaydı için nesne kimliği alınamadı: {1}' with ({1} = $latestError/Message);
+    $DenetimKimliksiz = call microflow Ortak.SUB_Denetim_Kaydet(Islem = $Islem, Nesne = $Yukleme/Name + ': ' + toString($Yukleme/ToplamDosya) + ' dosya, ' + toString($Yukleme/Eslesen) + ' eşleşen (' + toString($Yukleme/Degistirilen) + ' değiştirildi), ' + toString($Yukleme/Eslesmeyen) + ' eşleşmeyen', NesneId = '');
+    return;
+  end error;
+  $Denetim = call microflow Ortak.SUB_Denetim_Kaydet(Islem = $Islem, Nesne = $Yukleme/Name + ': ' + toString($Yukleme/ToplamDosya) + ' dosya, ' + toString($Yukleme/Eslesen) + ' eşleşen (' + toString($Yukleme/Degistirilen) + ' değiştirildi), ' + toString($Yukleme/Eslesmeyen) + ' eşleşmeyen', NesneId = $NesneId);
+end;
+
+-- ===================== Hesaplama (SUB_) =====================
+
+/**
+ * Bordro dosya adini cozer: SicilNo_YYYY_AA.pdf (uzanti buyuk/kucuk harf fark etmez, ay 1 veya 2 hane).
+ * Uzanti .pdf degilse Neden = PdfDegil; bicim uymuyorsa, yil 2000-2100 ya da ay 1-12 disindaysa
+ * Neden = GecersizAd. Sicilin veritabaninda olup olmadigina bakilmaz (SUB_Bordro_DosyaIsle bakar).
+ * @param $DosyaAdi Dosya adi (klasor yolu olmadan)
+ * @returns Cozum sonucu (kaydedilmez)
+ */
+create or modify microflow "Bordro"."SUB_Bordro_DosyaAdiCoz" (
+  $DosyaAdi: String
+)
+returns Bordro.DosyaAdiSonucu as $Sonuc
+folder 'Hesaplama'
+begin
+  $Sonuc = create Bordro.DosyaAdiSonucu (Gecerli = false);
+  declare $Ad String = '';
+  if $DosyaAdi != empty then
+    set $Ad = trim($DosyaAdi);
+  end if;
+  if not(isMatch($Ad, '(?i).+\.pdf')) then
+    change $Sonuc (Neden = Bordro.EslesmemeNedeni.PdfDegil);
+    return $Sonuc;
+  end if;
+  if not(isMatch($Ad, '(?i)[a-z0-9]+_[0-9]{4}_[0-9]{1,2}\.pdf')) then
+    change $Sonuc (Neden = Bordro.EslesmemeNedeni.GecersizAd);
+    return $Sonuc;
+  end if;
+  declare $Govde String = substring($Ad, 0, findLast($Ad, '.'));
+  declare $IlkAyrac Integer = find($Govde, '_');
+  declare $SonAyrac Integer = findLast($Govde, '_');
+  declare $Yil Integer = parseInteger(substring($Govde, $IlkAyrac + 1, $SonAyrac - $IlkAyrac - 1));
+  declare $Ay Integer = parseInteger(substring($Govde, $SonAyrac + 1));
+  if $Yil < 2000 or $Yil > 2100 or $Ay < 1 or $Ay > 12 then
+    change $Sonuc (Neden = Bordro.EslesmemeNedeni.GecersizAd);
+    return $Sonuc;
+  end if;
+  change $Sonuc (Gecerli = true, SicilNo = toUpperCase(substring($Govde, 0, $IlkAyrac)), Yil = $Yil, Ay = $Ay);
+  return $Sonuc;
+end;
+
+/**
+ * Donemin Turkce adi: 'Ekim 2026'.
+ * @param $Yil Yil
+ * @param $Ay Ay (1-12)
+ * @returns Donem adi
+ */
+create or modify microflow "Bordro"."SUB_Bordro_DonemAdi" (
+  $Yil: Integer,
+  $Ay: Integer
+)
+returns String
+folder 'Hesaplama'
+begin
+  declare $Aylar String = 'Ocak,Şubat,Mart,Nisan,Mayıs,Haziran,Temmuz,Ağustos,Eylül,Ekim,Kasım,Aralık,';
+  declare $Kalan String = $Aylar;
+  declare $Sira Integer = 1;
+  while $Sira < $Ay
+  begin
+    set $Kalan = substring($Kalan, find($Kalan, ',') + 1);
+    set $Sira = $Sira + 1;
+  end while;
+  return substring($Kalan, 0, find($Kalan, ',')) + ' ' + toString($Yil);
+end;
+
+/**
+ * Toplu yuklemedeki tek dosyayi isler: adi cozulur, aktif calisan aranir. Eslesirse ayni calisan + donemin
+ * onceki bordrolari silinir ve dosya bordro olarak calisana baglanir; eslesmezse YuklemeHatasi yazilir
+ * ve dosya silinir.
+ * @param $Yukleme Toplu yukleme
+ * @param $Dosya JA_ZipAc'in olusturdugu, calisana bagli olmayan dosya
+ * @returns 0 eslesmedi, 1 yeni bordro, 2 mevcut bordronun yerine gecti
+ */
+create or modify microflow "Bordro"."SUB_Bordro_DosyaIsle" (
+  $Yukleme: Bordro.BordroYukleme,
+  $Dosya: Bordro.Bordro
+)
+returns Integer
+folder 'Islemler'
+begin
+  $Cozum = call microflow Bordro.SUB_Bordro_DosyaAdiCoz(DosyaAdi = $Dosya/Name);
+  declare $Neden enum Bordro.EslesmemeNedeni = $Cozum/Neden;
+  if $Cozum/Gecerli then
+    retrieve $Calisan from IK_Temel.Calisan
+      where [SicilNo = $Cozum/SicilNo and Aktif = true]
+      first;
+    if $Calisan != empty then
+      retrieve $Eskiler from Bordro.Bordro
+        where [Bordro.Bordro_Calisan = $Calisan and Yil = $Cozum/Yil and Ay = $Cozum/Ay and id != $Dosya];
+      $EskiSayisi = count $Eskiler;
+      delete $Eskiler;
+      $DonemAdi = call microflow Bordro.SUB_Bordro_DonemAdi(Yil = $Cozum/Yil, Ay = $Cozum/Ay);
+      change $Dosya (
+        Yil = $Cozum/Yil,
+        Ay = $Cozum/Ay,
+        DonemAdi = $DonemAdi,
+        YuklenmeTarihi = [%CurrentDateTime%],
+        Indirildi = false,
+        Bordro.Bordro_Calisan = $Calisan
+      ) commit;
+      if $EskiSayisi > 0 then
+        return 2;
+      end if;
+      return 1;
+    end if;
+    set $Neden = Bordro.EslesmemeNedeni.SicilBulunamadi;
+  end if;
+  $Hata = create Bordro.YuklemeHatasi (
+    DosyaAdi = $Dosya/Name,
+    Neden = $Neden,
+    Bordro.YuklemeHatasi_BordroYukleme = $Yukleme
+  ) commit;
+  delete $Dosya;
+  return 0;
+end;
+
+/**
+ * ZIP'teki tum dosyalari isler ve sonuc sayilarini yuklemeye yazar; denetim kaydi olusturur.
+ * ZIP okunamazsa (bozuk dosya, boyut siniri) hata loglanir, islem geri alinir ve -1 doner.
+ * @param $Yukleme ZIP secilmis yukleme
+ * @returns Toplam dosya sayisi; ZIP okunamadiysa -1
+ */
+create or modify microflow "Bordro"."SUB_Bordro_TopluYukle" (
+  $Yukleme: Bordro.BordroYukleme
+)
+returns Integer
+folder 'Islemler'
+begin
+  commit $Yukleme without events;
+  $Dosyalar = call java action Bordro.JA_ZipAc(Yukleme = $Yukleme) on error begin
+    log error node 'Bordro' 'Toplu bordro yüklemesi başarısız ({1}): {2}' with ({1} = $Yukleme/Name, {2} = $latestError/Message);
+    return -1;
+  end error;
+  declare $Eslesen Integer = 0;
+  declare $Degistirilen Integer = 0;
+  declare $Eslesmeyen Integer = 0;
+  loop $Dosya in $Dosyalar
+  begin
+    $Sonuc = call microflow Bordro.SUB_Bordro_DosyaIsle(Yukleme = $Yukleme, Dosya = $Dosya);
+    if $Sonuc = 0 then
+      set $Eslesmeyen = $Eslesmeyen + 1;
+    else
+      set $Eslesen = $Eslesen + 1;
+      if $Sonuc = 2 then
+        set $Degistirilen = $Degistirilen + 1;
+      end if;
+    end if;
+  end loop;
+  $Toplam = count $Dosyalar;
+  change $Yukleme (
+    YuklemeTarihi = [%CurrentDateTime%],
+    ToplamDosya = $Toplam,
+    Eslesen = $Eslesen,
+    Degistirilen = $Degistirilen,
+    Eslesmeyen = $Eslesmeyen
+  ) commit;
+  call microflow Bordro.SUB_Bordro_YuklemeDenetle(Yukleme = $Yukleme, Islem = 'Bordro toplu yüklendi');
+  return $Toplam;
+end;
+
+-- ===================== Dogrulama (VAL_) =====================
+
+/**
+ * Toplu yukleme dogrulamasi: dosya secilmis ve uzantisi .zip.
+ * @param $Yukleme Yukleme
+ * @returns true ise gecerli
+ */
+create or modify microflow "Bordro"."VAL_Bordro_TopluYukle" (
+  $Yukleme: Bordro.BordroYukleme
+)
+returns Boolean
+folder 'Dogrulama'
+begin
+  if not($Yukleme/HasContents) then
+    show message 'Önce bordroları içeren ZIP dosyasını seçiniz.' type Warning;
+    return false;
+  end if;
+  if $Yukleme/Name = empty or not(isMatch($Yukleme/Name, '(?i).+\.zip')) then
+    show message 'Yalnızca .zip dosyası yüklenebilir. Bordro PDF''lerini (SicilNo_YYYY_AA.pdf) bir ZIP''te toplayınız.' type Warning;
+    return false;
+  end if;
+  return true;
+end;
+
+/**
+ * Bordro indirme kaydi: yetki kontrolu (talep sahibi veya IK); sahibin ilk indirmesinde Indirildi = true;
+ * denetim kaydi.
+ * @param $Bordro Bordro
+ * @returns true ise indirilebilir
+ */
+create or modify microflow "Bordro"."SUB_Bordro_Indir" (
+  $Bordro: Bordro.Bordro
+)
+returns Boolean
+folder 'Islemler'
+begin
+  $Ben = call microflow Ortak.SUB_OturumCalisani();
+  retrieve $Sahip from $Bordro/Bordro.Bordro_Calisan;
+  declare $SahibiMi Boolean = $Ben != empty and $Sahip != empty and $Ben = $Sahip;
+  if not($SahibiMi) then
+    $IKMi = call microflow Ortak.SUB_IKMi();
+    if not($IKMi) then
+      return false;
+    end if;
+  end if;
+  if $SahibiMi and not($Bordro/Indirildi) then
+    change $Bordro (Indirildi = true) commit refresh;
+  end if;
+  call microflow Bordro.SUB_Bordro_Denetle(Bordro = $Bordro, Islem = 'Bordro indirildi');
+  return true;
+end;
+
+/**
+ * Bordroyu siler; denetim kaydi olusturur.
+ * @param $Bordro Bordro
+ */
+create or modify microflow "Bordro"."SUB_Bordro_Sil" (
+  $Bordro: Bordro.Bordro
+)
+folder 'Islemler'
+begin
+  call microflow Bordro.SUB_Bordro_Denetle(Bordro = $Bordro, Islem = 'Bordro silindi');
+  delete $Bordro refresh;
+end;
+
+/**
+ * Bos bir toplu yukleme nesnesi (kaydedilmez).
+ * @returns Yeni yukleme
+ */
+create or modify microflow "Bordro"."SUB_Bordro_YeniYukleme" ()
+returns Bordro.BordroYukleme as $Yukleme
+folder 'Islemler'
+begin
+  $Yukleme = create Bordro.BordroYukleme (ToplamDosya = 0, Eslesen = 0, Degistirilen = 0, Eslesmeyen = 0);
+  return $Yukleme;
+end;
+
+-- ===================== Sayfa butonlari (ACT_) =====================
+
+/**
+ * Bordro indir: talep sahibi veya IK (SUB_Bordro_Indir); dosya tarayiciya indirilir.
+ * @param $Bordro Bordro
+ */
+create or modify microflow "Bordro"."ACT_Bordro_Indir" (
+  $Bordro: Bordro.Bordro
+)
+folder 'Islemler'
+begin
+  $Izinli = call microflow Bordro.SUB_Bordro_Indir(Bordro = $Bordro);
+  if not($Izinli) then
+    show message 'Bu bordroyu indirme yetkiniz yok.' type Error;
+    return;
+  end if;
+  download file $Bordro;
+end;
+
+/**
+ * Bordro sil (IK, onayli).
+ * @param $Bordro Bordro
+ */
+create or modify microflow "Bordro"."ACT_Bordro_Sil" (
+  $Bordro: Bordro.Bordro
+)
+folder 'Islemler'
+begin
+  call microflow Bordro.SUB_Bordro_Sil(Bordro = $Bordro);
+  show message 'Bordro silindi.' type Information;
+end;
+
+/** Toplu yukleme sonucu: ozet sayilar ve eslesmeyen dosyalar. */
+create or modify page "Bordro"."Bordro_YuklemeSonucu" folder 'Sayfa/IK' (
+  Title: 'Bordro yükleme sonucu',
+  Layout: Atlas_Core.Atlas_Default,
+  Params: ( $BordroYukleme: Bordro.BordroYukleme )
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnSonucBaslik (Class: 'pageheader') {
+          dynamictext txtSonucBaslik (Content: 'Bordro yükleme sonucu', RenderMode: H2, Class: 'pageheader-title')
+        }
+        dataview dvSonuc (DataSource: $BordroYukleme, Editable: Never) {
+          dynamictext txtSonucDosya (
+            Content: '{1} · {2}',
+            ContentParams: ({1} = Name, {2} = YuklemeTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy HH:mm')),
+            Class: 'text-muted'
+          )
+          layoutgrid lgSonucOzet {
+            row {
+              column (DesktopWidth: 3, TabletWidth: 6, PhoneWidth: 6) {
+                container ctnSonucToplam (Class: 'card') {
+                  dynamictext txtSonucToplamBaslik (Content: 'ZIP içindeki dosya', Class: 'text-muted')
+                  dynamictext txtSonucToplam (Content: '{1}', ContentParams: ({1} = toString($currentObject/ToplamDosya)), RenderMode: H3)
+                }
+              }
+              column (DesktopWidth: 3, TabletWidth: 6, PhoneWidth: 6) {
+                container ctnSonucEslesen (Class: 'card') {
+                  dynamictext txtSonucEslesenBaslik (Content: 'Eşleşen (yüklenen)', Class: 'text-muted')
+                  dynamictext txtSonucEslesen (Content: '{1}', ContentParams: ({1} = toString($currentObject/Eslesen)), RenderMode: H3, Class: 'text-success')
+                }
+              }
+              column (DesktopWidth: 3, TabletWidth: 6, PhoneWidth: 6) {
+                container ctnSonucDegisen (Class: 'card') {
+                  dynamictext txtSonucDegisenBaslik (Content: 'Eskisinin yerine geçen', Class: 'text-muted')
+                  dynamictext txtSonucDegisen (Content: '{1}', ContentParams: ({1} = toString($currentObject/Degistirilen)), RenderMode: H3)
+                }
+              }
+              column (DesktopWidth: 3, TabletWidth: 6, PhoneWidth: 6) {
+                container ctnSonucEslesmeyen (Class: 'card') {
+                  dynamictext txtSonucEslesmeyenBaslik (Content: 'Eşleşmeyen', Class: 'text-muted')
+                  dynamictext txtSonucEslesmeyen (Content: '{1}', ContentParams: ({1} = toString($currentObject/Eslesmeyen)), RenderMode: H3, Class: 'text-danger')
+                }
+              }
+            }
+          }
+          container ctnHatalar (Visible: $currentObject/Eslesmeyen > 0, DesignProperties: ('Spacing': ('margin-top': 'M'))) {
+            dynamictext txtHatalarBaslik (Content: 'Eşleşmeyen dosyalar', RenderMode: H4)
+            datagrid dgHatalar (
+              Pagination: loadMore,
+              LoadMoreButtonCaption: 'Daha fazla göster',
+              DataSource: database from Bordro.YuklemeHatasi where [Bordro.YuklemeHatasi_BordroYukleme = $BordroYukleme] sort by DosyaAdi asc
+            ) {
+              column (Attribute: DosyaAdi, Caption: 'Dosya') {
+                textfilter tfHataDosya
+              }
+              column (Attribute: Neden, Caption: 'Neden') {
+                dropdownfilter ddfHataNeden
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+};
+
+/**
+ * Toplu yukle (Bordro_TopluYukle sayfasi): ZIP dogrulanir, dosyalar islenir, sonuc sayfasi acilir.
+ * @param $BordroYukleme ZIP secilmis yukleme
+ */
+create or modify microflow "Bordro"."ACT_Bordro_TopluYukle" (
+  $BordroYukleme: Bordro.BordroYukleme
+)
+folder 'Islemler'
+begin
+  $Gecerli = call microflow Bordro.VAL_Bordro_TopluYukle(Yukleme = $BordroYukleme);
+  if not($Gecerli) then
+    return;
+  end if;
+  $Toplam = call microflow Bordro.SUB_Bordro_TopluYukle(Yukleme = $BordroYukleme);
+  if $Toplam < 0 then
+    show message 'ZIP dosyası okunamadı. Dosyanın bozuk olmadığını ve boyut sınırlarını (ZIP 200 MB, dosya başına 25 MB) aşmadığını kontrol ediniz.' type Error;
+    return;
+  end if;
+  if $Toplam = 0 then
+    show message 'ZIP dosyasının içinde dosya bulunamadı.' type Warning;
+    return;
+  end if;
+  close page;
+  show page Bordro.Bordro_YuklemeSonucu (BordroYukleme = $BordroYukleme);
+end;
+
+/**
+ * Bordro_TopluYukle sayfasinin veri kaynagi: yeni (kaydedilmemis) yukleme nesnesi.
+ * Faz 1 P4: menu oge(si) microflow yerine sayfayi acar (daraltilmis menude alt menu acik kaliyordu);
+ * eski ACT_Bordro_YuklemeBaslat kaldirildi (migrasyon/2026-11-04_bordro_yukle_menu.mdl).
+ * @returns Yeni yukleme
+ */
+create or modify microflow "Bordro"."DS_Bordro_YeniYukleme" ()
+returns Bordro.BordroYukleme as $Yukleme
+folder 'Islemler'
+begin
+  $Yukleme = call microflow Bordro.SUB_Bordro_YeniYukleme();
+  return $Yukleme;
+end;
+
+/** Bordro toplu yukleme (IK): ZIP sec ve yukle. Parametresiz; yukleme nesnesini DS_Bordro_YeniYukleme olusturur (P4). */
+create or modify page "Bordro"."Bordro_TopluYukle" folder 'Sayfa/IK' (
+  Title: 'Bordro yükle',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'bordro-yukle'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 8, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnYukleBaslik (Class: 'pageheader') {
+          dynamictext txtYukleBaslik (Content: 'Bordro yükle', RenderMode: H2, Class: 'pageheader-title')
+        }
+        container ctnYukleBilgi (Class: 'alert alert-info') {
+          dynamictext txtYukleBilgi (
+            Content: 'Bordro yazılımının ürettiği PDF''leri tek bir ZIP dosyasında yükleyin. Dosya adı SicilNo_YYYY_AA.pdf olmalıdır (örn. KE0014_2026_10.pdf). Aktif bir çalışanla eşleşen her dosya o çalışanın bordrosu olur; aynı çalışan ve dönem için daha önce yüklenmiş bordro varsa yenisiyle değiştirilir.'
+          )
+        }
+        dataview dvYukle (DataSource: microflow Bordro.DS_Bordro_YeniYukleme) {
+          filemanager fmZip (Label: 'ZIP dosyası', Type: Upload, MaxFileSize: 200, AllowedExtensions: '.zip')
+          footer {
+            actionbutton btnYukle (
+              Caption: 'Yükle ve eşleştir',
+              Action: call microflow Bordro.ACT_Bordro_TopluYukle(BordroYukleme = $currentObject),
+              ButtonStyle: Primary,
+              Icon: 'Atlas_Core.Atlas_Filled.cloud-upload'
+            )
+          }
+        }
+      }
+    }
+  }
+};
+
+
+
+-- ===================== Sayfalar =====================
+
+/** Calisanin kendi bordrolari: yeni donem en ustte, indirilmemis olanlarda "Yeni" etiketi. */
+create or modify page "Bordro"."Bordrolarim" folder 'Sayfa' (
+  Title: 'Bordrolarım',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'bordrolarim'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnBordroBaslik (Class: 'pageheader') {
+          dynamictext txtBordroBaslik (Content: 'Bordrolarım', RenderMode: H2, Class: 'pageheader-title')
+        }
+        datagrid dgBordrolarim (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          Class: 'hide-phone',
+          DataSource: database from Bordro.Bordro where [Bordro.Bordro_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'] sort by Yil desc, Ay desc
+        ) {
+          column (Attribute: DonemAdi, Caption: 'Dönem', ShowContentAs: customContent) {
+            dynamictext txtBordroDonem (Content: '{1}', ContentParams: ({1} = DonemAdi))
+            dynamictext txtBordroYeni (
+              Content: 'Yeni',
+              Class: 'badge label-success',
+              Visible: not($currentObject/Indirildi),
+              DesignProperties: ('Spacing': ('margin-left': 'S'))
+            )
+          }
+          column (Caption: 'Yüklenme', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = YuklenmeTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+          column (Attribute: DonemAdi, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+            actionbutton btnBordroIndir (
+              Caption: 'İndir',
+              Action: call microflow Bordro.ACT_Bordro_Indir(Bordro = $currentObject),
+              ButtonStyle: Primary,
+              Icon: 'Atlas_Core.Atlas_Filled.cloud-download'
+            )
+          }
+        }
+        listview lvBordrolarimMobil (
+          DataSource: database from Bordro.Bordro where [Bordro.Bordro_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'] sort by Yil desc, Ay desc,
+          Class: 'hide-tablet hide-desktop'
+        ) {
+          container ctnBordroMobilKart (Class: 'card', DesignProperties: ('Spacing': ('margin-bottom': 'S'))) {
+            container ctnBordroMobilUst {
+              dynamictext txtBordroMobilDonem (Content: '{1}', ContentParams: ({1} = DonemAdi), RenderMode: H5)
+              dynamictext txtBordroMobilYeni (Content: 'Yeni', Class: 'badge label-success', Visible: not($currentObject/Indirildi))
+            }
+            actionbutton btnBordroMobilIndir (
+              Caption: 'İndir',
+              Action: call microflow Bordro.ACT_Bordro_Indir(Bordro = $currentObject),
+              ButtonStyle: Primary,
+              Icon: 'Atlas_Core.Atlas_Filled.cloud-download',
+              DesignProperties: ('Spacing': ('margin-top': 'S'))
+            )
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Tum bordrolar (IK): calisan, yil, ay filtreli; indir ve sil. */
+create or modify page "Bordro"."Bordro_Overview" folder 'Sayfa/IK' (
+  Title: 'Bordrolar',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'bordrolar'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnOverviewBaslik (Class: 'pageheader') {
+          dynamictext txtOverviewBaslik (Content: 'Bordrolar', RenderMode: H2, Class: 'pageheader-title')
+        }
+        datagrid dgBordrolar (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from Bordro.Bordro sort by Yil desc, Ay desc
+        ) {
+          controlbar {
+            actionbutton btnOverviewYukle (
+              Caption: 'Bordro yükle',
+              Action: show page Bordro.Bordro_TopluYukle,
+              ButtonStyle: Primary,
+              Icon: 'Atlas_Core.Atlas_Filled.cloud-upload',
+              DesignProperties: ('Spacing': ('margin-bottom': 'S'))
+            )
+          }
+          column (Attribute: Bordro_Calisan/SicilNo, Caption: 'Sicil') {
+            textfilter tfBordroSicil
+          }
+          column (Attribute: Bordro_Calisan/Ad, Caption: 'Ad') {
+            textfilter tfBordroAd
+          }
+          column (Attribute: Bordro_Calisan/Soyad, Caption: 'Soyad') {
+            textfilter tfBordroSoyad
+          }
+          column (Attribute: Yil, Caption: 'Yıl', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = toString($currentObject/Yil))) {
+            numberfilter nfBordroYil
+          }
+          column (Attribute: Ay, Caption: 'Ay') {
+            numberfilter nfBordroAy
+          }
+          column (Attribute: Name, Caption: 'Dosya')
+          column (Attribute: YuklenmeTarihi, Caption: 'Yüklenme', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = YuklenmeTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy HH:mm')))
+          column (Attribute: Indirildi, Caption: 'Çalışan indirdi') {
+            dropdownfilter ddfBordroIndirildi
+          }
+          column (Attribute: Name, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+            linkbutton lbBordroIndir (
+              Action: call microflow Bordro.ACT_Bordro_Indir(Bordro = $currentObject),
+              Icon: 'Atlas_Core.Atlas_Filled.cloud-download'
+            )
+            linkbutton lbBordroSil (
+              Action: call microflow Bordro.ACT_Bordro_Sil(Bordro = $currentObject) with (
+                Confirmation: 'Bu bordroyu silmek istiyor musunuz?', ProceedCaption: 'Sil', CancelCaption: 'Vazgeç'),
+              Icon: 'Atlas_Core.Atlas_Filled.trash-can',
+              DesignProperties: ('Spacing': ('margin-left': 'M'))
+            )
+          }
+        }
+      }
+    }
+  }
+};
+
+-- ===================== Erisimler =====================
+grant execute on microflow Bordro.ACT_Bordro_Indir to Bordro.Calisan, Bordro.IKUzmani;
+grant execute on microflow Bordro.ACT_Bordro_Sil to Bordro.IKUzmani;
+grant execute on microflow Bordro.ACT_Bordro_TopluYukle to Bordro.IKUzmani;
+grant execute on microflow Bordro.DS_Bordro_YeniYukleme to Bordro.IKUzmani;
+
+grant view on page Bordro.Bordrolarim to Bordro.Calisan;
+grant view on page Bordro.Bordro_Overview to Bordro.IKUzmani;
+grant view on page Bordro.Bordro_TopluYukle to Bordro.IKUzmani;
+grant view on page Bordro.Bordro_YuklemeSonucu to Bordro.IKUzmani;

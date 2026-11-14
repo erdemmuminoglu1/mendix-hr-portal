@@ -1,0 +1,588 @@
+mdl 1;
+-- PDF izin formu + otomatik calisma belgesi.
+-- PDF, Apache PDFBox 3 (Apache 2.0) ile tek bir genel Java action'da (Ortak.JA_PdfOlustur) uretilir; belgenin metnini
+-- microflow'lar hazirlar (test edilebilir). Yazi tipi: resources/fonts/DejaVuSans*.ttf (Turkce karakterler gomulu).
+-- Sayfa butonlari: 06_izin_sayfalar.mdl (Izin_Detay) ve 10_belge.mdl (Belge_TalepYonetimi) bu script'teki
+-- microflow'lari cagirir; once bu script calistirilir.
+
+-- ===================== Bagimlilik ve sabit =====================
+
+-- Mendix runtime fontbox / pdfbox-io 3.0.3'u kendi icinde tasir; ayni surum secildi.
+-- Bagimlilik bir kez migrasyon/2026-11-05_pdfbox_bagimlilik.mdl ile eklenir (ADD tekrar calistirilamaz); burada surum sabitlenir.
+-- Ekledikten / surum degistirdikten sonra: ./mxcli sync-java-deps -p IKPortal.mpr (jar'lari vendorlib/'e indirir).
+alter module "Ortak" set jar dependency 'org.apache.pdfbox:pdfbox' version '3.0.3';
+alter module "Ortak" set jar dependency 'org.apache.pdfbox:pdfbox' included true;
+
+/** Belgelerin ust bilgisinde ve imza alaninda yazan sirket adi (ortama gore degistirilir). */
+create or modify constant "Ortak"."SirketAdi" folder 'Ayarlar' (
+  Type: String,
+  DefaultValue: 'Karaçam Endüstri'
+);
+
+-- ===================== Java action =====================
+
+/**
+ * Basit isaretli metinden A4 PDF uretir ve Belge'nin icerigi olarak kaydeder (Belge commit edilir).
+ * Satir bicimleri: "## Baslik" bolum basligi; "|Etiket|Deger" iki sutunlu satir; "---" cizgi; ">metin" saga
+ * yasli; bos satir bosluk; digerleri paragraf (satir kaydirilir). Ust bilgi: SirketAdi + Baslik; alt bilgi:
+ * Altbilgi + sayfa numarasi. Yazi tipi resources/fonts/DejaVuSans.ttf ve DejaVuSans-Bold.ttf.
+ */
+create or modify java action "Ortak"."JA_PdfOlustur" folder 'Java' (
+  /** Icerigin yazilacagi dosya nesnesi (System.FileDocument ya da alt turu) */
+  Belge: System.FileDocument not null,
+  /** Indirilecek dosyanin adi (.pdf) */
+  DosyaAdi: String not null,
+  /** Ust bilgide yazan sirket adi */
+  SirketAdi: String,
+  /** Belge basligi */
+  Baslik: String not null,
+  /** Isaretli govde metni */
+  Icerik: String not null,
+  /** Her sayfanin altindaki not */
+  Altbilgi: String
+) returns Boolean as $Olusturuldu
+as $$
+import com.mendix.core.Core;
+import com.mendix.systemwideinterfaces.core.IContext;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.font.PDFont;
+import org.apache.pdfbox.pdmodel.font.PDType0Font;
+
+File fontDir = new File(Core.getConfiguration().getResourcesPath(), "fonts");
+File normalFile = new File(fontDir, "DejaVuSans.ttf");
+File boldFile = new File(fontDir, "DejaVuSans-Bold.ttf");
+if (!normalFile.isFile() || !boldFile.isFile()) {
+	throw new IllegalStateException("PDF yazı tipi bulunamadı: " + fontDir.getAbsolutePath());
+}
+byte[] pdf;
+try (PDDocument doc = new PDDocument()) {
+	PDFont normal = PDType0Font.load(doc, normalFile);
+	PDFont bold = PDType0Font.load(doc, boldFile);
+	doc.getDocumentInformation().setTitle(Baslik);
+	doc.getDocumentInformation().setCreator("IKPortal");
+	Yazici y = new Yazici(doc, normal, bold, temizle(SirketAdi), temizle(Baslik));
+	for (String ham : Icerik.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1)) {
+		String satir = temizle(ham);
+		if (satir.startsWith("## ")) {
+			y.bolum(satir.substring(3).trim());
+		} else if (satir.startsWith("|")) {
+			String[] p = satir.substring(1).split("\\|", 2);
+			y.alan(p[0].trim(), p.length > 1 ? p[1].trim() : "");
+		} else if (satir.trim().equals("---")) {
+			y.cizgi();
+		} else if (satir.startsWith(">")) {
+			y.sagaYasli(satir.substring(1).trim());
+		} else if (satir.trim().isEmpty()) {
+			y.bosluk(8f);
+		} else {
+			y.paragraf(satir.trim());
+		}
+	}
+	y.bitir(temizle(Altbilgi));
+	ByteArrayOutputStream out = new ByteArrayOutputStream();
+	doc.save(out);
+	pdf = out.toByteArray();
+}
+IContext sudo = getContext().createSudoClone();
+Core.storeFileDocumentContent(sudo, Belge.getMendixObject(), DosyaAdi, new ByteArrayInputStream(pdf));
+return true;
+$$
+extra code $$
+	/** Kontrol karakterlerini (sekme dahil) bosluga cevirir; null -> "". */
+	private static String temizle(String s) {
+		if (s == null) {
+			return "";
+		}
+		StringBuilder b = new StringBuilder(s.length());
+		for (int i = 0; i < s.length(); i++) {
+			char c = s.charAt(i);
+			b.append(Character.isISOControl(c) ? ' ' : c);
+		}
+		return b.toString();
+	}
+
+	/** A4 sayfalara yukaridan asagi yazan, gerektikce yeni sayfa acan basit dizgici. */
+	private static final class Yazici {
+		private static final float KENAR = 56f;
+		private static final float ALT_SINIR = 70f;
+		private static final float ETIKET_GENISLIGI = 150f;
+		private final PDDocument doc;
+		private final PDFont normal;
+		private final PDFont bold;
+		private final String sirket;
+		private final String baslik;
+		private final float genislik = PDRectangle.A4.getWidth() - 2 * KENAR;
+		private PDPageContentStream cs;
+		private float y;
+
+		Yazici(PDDocument doc, PDFont normal, PDFont bold, String sirket, String baslik) throws java.io.IOException {
+			this.doc = doc;
+			this.normal = normal;
+			this.bold = bold;
+			this.sirket = sirket;
+			this.baslik = baslik;
+			yeniSayfa(true);
+		}
+
+		private void yeniSayfa(boolean ilk) throws java.io.IOException {
+			if (cs != null) {
+				cs.close();
+			}
+			PDPage page = new PDPage(PDRectangle.A4);
+			doc.addPage(page);
+			cs = new PDPageContentStream(doc, page);
+			y = PDRectangle.A4.getHeight() - KENAR;
+			if (!sirket.isEmpty()) {
+				yaz(bold, 11f, KENAR, y, sirket, 0.2f);
+			}
+			y -= 8f;
+			cs.setStrokingColor(0.75f, 0.75f, 0.75f);
+			cs.setLineWidth(0.8f);
+			cs.moveTo(KENAR, y);
+			cs.lineTo(KENAR + genislik, y);
+			cs.stroke();
+			y -= 34f;
+			if (ilk) {
+				float w = genislikHesapla(bold, 16f, baslik);
+				yaz(bold, 16f, KENAR + Math.max(0f, (genislik - w) / 2f), y, baslik, 0f);
+				y -= 30f;
+			}
+		}
+
+		private void yer(float h) throws java.io.IOException {
+			if (y - h < ALT_SINIR) {
+				yeniSayfa(false);
+			}
+		}
+
+		private float genislikHesapla(PDFont f, float size, String s) throws java.io.IOException {
+			return f.getStringWidth(s) / 1000f * size;
+		}
+
+		private void yaz(PDFont f, float size, float x, float yy, String s, float gri) throws java.io.IOException {
+			if (s.isEmpty()) {
+				return;
+			}
+			cs.setNonStrokingColor(gri, gri, gri);
+			cs.beginText();
+			cs.setFont(f, size);
+			cs.newLineAtOffset(x, yy);
+			cs.showText(s);
+			cs.endText();
+		}
+
+		/** Metni verilen genislige sigan satirlara boler (kelime sinirindan; tek kelime sigmazsa harften). */
+		private List<String> kaydir(PDFont f, float size, String s, float max) throws java.io.IOException {
+			List<String> satirlar = new ArrayList<>();
+			StringBuilder cur = new StringBuilder();
+			for (String kelime : s.split(" ")) {
+				if (kelime.isEmpty()) {
+					continue;
+				}
+				String aday = cur.length() == 0 ? kelime : cur + " " + kelime;
+				if (genislikHesapla(f, size, aday) <= max) {
+					cur.setLength(0);
+					cur.append(aday);
+					continue;
+				}
+				if (cur.length() > 0) {
+					satirlar.add(cur.toString());
+					cur.setLength(0);
+				}
+				while (genislikHesapla(f, size, kelime) > max && kelime.length() > 1) {
+					int n = kelime.length() - 1;
+					while (n > 1 && genislikHesapla(f, size, kelime.substring(0, n)) > max) {
+						n--;
+					}
+					satirlar.add(kelime.substring(0, n));
+					kelime = kelime.substring(n);
+				}
+				cur.append(kelime);
+			}
+			if (cur.length() > 0 || satirlar.isEmpty()) {
+				satirlar.add(cur.toString());
+			}
+			return satirlar;
+		}
+
+		void bolum(String s) throws java.io.IOException {
+			yer(40f);
+			y -= 10f;
+			yaz(bold, 12f, KENAR, y, s, 0.1f);
+			y -= 6f;
+			cs.setStrokingColor(0.85f, 0.85f, 0.85f);
+			cs.setLineWidth(0.5f);
+			cs.moveTo(KENAR, y);
+			cs.lineTo(KENAR + genislik, y);
+			cs.stroke();
+			y -= 16f;
+		}
+
+		void alan(String etiket, String deger) throws java.io.IOException {
+			float size = 10.5f;
+			float satir = 15f;
+			List<String> e = kaydir(bold, size, etiket, ETIKET_GENISLIGI - 10f);
+			List<String> d = kaydir(normal, size, deger.isEmpty() ? "—" : deger, genislik - ETIKET_GENISLIGI);
+			int n = Math.max(e.size(), d.size());
+			for (int i = 0; i < n; i++) {
+				yer(satir);
+				if (i < e.size()) {
+					yaz(bold, size, KENAR, y, e.get(i), 0.35f);
+				}
+				if (i < d.size()) {
+					yaz(normal, size, KENAR + ETIKET_GENISLIGI, y, d.get(i), 0f);
+				}
+				y -= satir;
+			}
+			y -= 2f;
+		}
+
+		void paragraf(String s) throws java.io.IOException {
+			for (String l : kaydir(normal, 11f, s, genislik)) {
+				yer(16f);
+				yaz(normal, 11f, KENAR, y, l, 0f);
+				y -= 16f;
+			}
+		}
+
+		void sagaYasli(String s) throws java.io.IOException {
+			for (String l : kaydir(normal, 11f, s, genislik)) {
+				yer(16f);
+				yaz(normal, 11f, KENAR + genislik - genislikHesapla(normal, 11f, l), y, l, 0f);
+				y -= 16f;
+			}
+		}
+
+		void cizgi() throws java.io.IOException {
+			yer(12f);
+			y -= 4f;
+			cs.setStrokingColor(0.85f, 0.85f, 0.85f);
+			cs.setLineWidth(0.5f);
+			cs.moveTo(KENAR, y);
+			cs.lineTo(KENAR + genislik, y);
+			cs.stroke();
+			y -= 8f;
+		}
+
+		void bosluk(float h) {
+			y -= h;
+		}
+
+		/** Son sayfayi kapatir; her sayfaya alt bilgi ve "Sayfa n / m" yazar. */
+		void bitir(String altbilgi) throws java.io.IOException {
+			cs.close();
+			cs = null;
+			int toplam = doc.getNumberOfPages();
+			for (int i = 0; i < toplam; i++) {
+				try (PDPageContentStream ek = new PDPageContentStream(doc, doc.getPage(i), PDPageContentStream.AppendMode.APPEND, true, true)) {
+					cs = ek;
+					float alt = 40f;
+					List<String> notlar = kaydir(normal, 8f, altbilgi, genislik - 70f);
+					float yy = alt + (notlar.size() - 1) * 10f;
+					for (String l : notlar) {
+						yaz(normal, 8f, KENAR, yy, l, 0.45f);
+						yy -= 10f;
+					}
+					String no = "Sayfa " + (i + 1) + " / " + toplam;
+					yaz(normal, 8f, KENAR + genislik - genislikHesapla(normal, 8f, no), alt, no, 0.45f);
+				}
+			}
+			cs = null;
+		}
+	}
+$$;
+
+-- ===================== Izin formu =====================
+
+/**
+ * Oturumdaki kullanici bu talebin izin formunu alabilir mi: talep Onaylandi ve kullanici talep sahibi,
+ * sahibin yoneticisi veya IK.
+ * @param $IzinTalebi Talep
+ * @returns true ise form uretilebilir
+ */
+create or modify microflow "Izin"."SUB_Izin_FormYetkisi" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+returns Boolean
+folder 'Hesaplama'
+begin
+  if $IzinTalebi/Durum != Ortak.TalepDurumu.Onaylandi then
+    return false;
+  end if;
+  $SahibiMi = call microflow Izin.SUB_Izin_SahibiMi(IzinTalebi = $IzinTalebi);
+  if $SahibiMi then
+    return true;
+  end if;
+  $YoneticisiMi = call microflow Izin.SUB_Izin_YoneticisiMi(IzinTalebi = $IzinTalebi);
+  if $YoneticisiMi then
+    return true;
+  end if;
+  $IKMi = call microflow Izin.SUB_Izin_IKMi();
+  return $IKMi;
+end;
+
+/**
+ * Izin formunun govde metni (Ortak.JA_PdfOlustur isaretleri): calisan, izin bilgileri, onaylar.
+ * Yonetici onaylayani olmayan eski taleplerde yalnizca son onaylayan yazilir; IK onayi, yonetici onayindan
+ * farkli zamanda verilmisse ayri satirdir.
+ * @param $IzinTalebi Onaylanmis talep
+ * @returns Isaretli metin
+ */
+create or modify microflow "Izin"."SUB_Izin_FormMetni" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+returns String as $Metin
+folder 'Hesaplama'
+begin
+  retrieve $Sahip from $IzinTalebi/Izin.IzinTalebi_Calisan;
+  retrieve $Tur from $IzinTalebi/Izin.IzinTalebi_IzinTuru;
+  retrieve $Birim from $Sahip/IK_Temel.Calisan_Birim;
+  retrieve $Pozisyon from $Sahip/IK_Temel.Calisan_Pozisyon;
+  retrieve $YoneticiOnaylayan from $IzinTalebi/Izin.IzinTalebi_YoneticiOnaylayan;
+  retrieve $Onaylayan from $IzinTalebi/Izin.IzinTalebi_Onaylayan;
+  declare $Metin String = '## Çalışan bilgileri
+|Sicil no|' + $Sahip/SicilNo + '
+|Adı soyadı|' + $Sahip/Ad + ' ' + $Sahip/Soyad + '
+|Birimi|' + (if $Birim != empty then $Birim/Ad else '') + '
+|Pozisyonu|' + (if $Pozisyon != empty then $Pozisyon/Ad else '') + '
+
+## İzin bilgileri
+|İzin türü|' + (if $Tur != empty then $Tur/Ad else '') + '
+|Ücretli|' + (if $Tur != empty and $Tur/UcretliMi then 'Evet' else 'Hayır') + '
+|Başlangıç|' + formatDateTimeUTC($IzinTalebi/Baslangic, 'dd.MM.yyyy') + '
+|Bitiş|' + formatDateTimeUTC($IzinTalebi/Bitis, 'dd.MM.yyyy') + '
+|İş günü|' + formatDecimal($IzinTalebi/GunSayisi, '#.##') + (if $IzinTalebi/YarimGun then ' (yarım gün)' else '') + '
+|Talep tarihi|' + (if $IzinTalebi/TalepTarihi != empty then formatDateTime($IzinTalebi/TalepTarihi, 'dd.MM.yyyy HH:mm') else '');
+  if $IzinTalebi/Aciklama != empty and trim($IzinTalebi/Aciklama) != '' then
+    set $Metin = $Metin + '
+|Açıklama|' + trim($IzinTalebi/Aciklama);
+  end if;
+  set $Metin = $Metin + '
+
+## Onaylar
+|Durum|' + getCaption($IzinTalebi/Durum);
+  if $YoneticiOnaylayan != empty then
+    set $Metin = $Metin + '
+|Yönetici onayı|' + $YoneticiOnaylayan/Ad + ' ' + $YoneticiOnaylayan/Soyad + (if $IzinTalebi/YoneticiOnayTarihi != empty then ', ' + formatDateTime($IzinTalebi/YoneticiOnayTarihi, 'dd.MM.yyyy HH:mm') else '');
+    if $Onaylayan != empty and $IzinTalebi/OnayTarihi != $IzinTalebi/YoneticiOnayTarihi then
+      set $Metin = $Metin + '
+|İK onayı|' + $Onaylayan/Ad + ' ' + $Onaylayan/Soyad + (if $IzinTalebi/OnayTarihi != empty then ', ' + formatDateTime($IzinTalebi/OnayTarihi, 'dd.MM.yyyy HH:mm') else '');
+    end if;
+  else
+    if $Onaylayan != empty then
+      set $Metin = $Metin + '
+|Onaylayan|' + $Onaylayan/Ad + ' ' + $Onaylayan/Soyad;
+    end if;
+  end if;
+  set $Metin = $Metin + '
+
+
+
+|Çalışan imzası|______________________________
+
+
+|Yönetici imzası|______________________________';
+  return $Metin;
+end;
+
+/**
+ * Izin formunu uretir: yetki (SUB_Izin_FormYetkisi), kullanicinin eski formlari silinir, yeni IzinFormu
+ * (indirilince silinir, IzinFormu_User = oturumdaki kullanici) PDF ile doldurulur; denetim kaydi.
+ * @param $IzinTalebi Talep
+ * @returns Indirilecek form; yetki yoksa ya da PDF uretilemediyse empty
+ */
+create or modify microflow "Izin"."SUB_Izin_FormOlustur" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+returns Izin.IzinFormu as $Form
+folder 'Islemler'
+begin
+  $Yetkili = call microflow Izin.SUB_Izin_FormYetkisi(IzinTalebi = $IzinTalebi);
+  if not($Yetkili) then
+    return empty;
+  end if;
+  retrieve $EskiFormlar from Izin.IzinFormu where [Izin.IzinFormu_User = '[%CurrentUser%]'];
+  delete $EskiFormlar;
+  retrieve $Sahip from $IzinTalebi/Izin.IzinTalebi_Calisan;
+  $Metin = call microflow Izin.SUB_Izin_FormMetni(IzinTalebi = $IzinTalebi);
+  $Form = create Izin.IzinFormu (DeleteAfterDownload = true, Izin.IzinFormu_User = $currentUser);
+  $Olusturuldu = call java action Ortak.JA_PdfOlustur(
+    Belge = $Form,
+    DosyaAdi = 'Izin_Formu_' + $Sahip/SicilNo + '_' + formatDateTimeUTC($IzinTalebi/Baslangic, 'yyyyMMdd') + '.pdf',
+    SirketAdi = @Ortak.SirketAdi,
+    Baslik = 'İZİN FORMU',
+    Icerik = $Metin,
+    Altbilgi = 'Bu form İK Portalı tarafından ' + formatDateTime([%CurrentDateTime%], 'dd.MM.yyyy HH:mm') + ' tarihinde oluşturulmuştur.'
+  ) on error without rollback begin
+    log error node 'Izin' 'İzin formu oluşturulamadı: {1}' with ({1} = $latestError/Message);
+    return empty;
+  end error;
+  call microflow Izin.SUB_Izin_Denetle(IzinTalebi = $IzinTalebi, Islem = 'İzin formu indirildi');
+  return $Form;
+end;
+
+/**
+ * Izin formunu indir (Izin_Detay): talep sahibi, yoneticisi veya IK; yalnizca onaylanmis talep.
+ * @param $IzinTalebi Talep
+ */
+create or modify microflow "Izin"."ACT_Izin_FormIndir" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+folder 'Islemler'
+begin
+  if $IzinTalebi/Durum != Ortak.TalepDurumu.Onaylandi then
+    show message 'İzin formu yalnızca onaylanmış talepler için alınabilir.' type Warning;
+    return;
+  end if;
+  $Form = call microflow Izin.SUB_Izin_FormOlustur(IzinTalebi = $IzinTalebi);
+  if $Form = empty then
+    show message 'İzin formu oluşturulamadı.' type Error;
+    return;
+  end if;
+  download file $Form;
+end;
+
+-- ===================== Calisma belgesi =====================
+
+/**
+ * Calisma belgesinin govde metni: calisan bilgileri ve beyan cumlesi. Aktif calisan icin "calismaktadir";
+ * pasif calisan icin son Cikis hareketinin tarihiyle "calismistir".
+ * @param $Calisan Belgenin sahibi
+ * @returns Isaretli metin (Ortak.JA_PdfOlustur)
+ */
+create or modify microflow "Belge"."SUB_Belge_CalismaBelgesiMetni" (
+  $Calisan: IK_Temel.Calisan
+)
+returns String as $Metin
+folder 'Hesaplama'
+begin
+  retrieve $Birim from $Calisan/IK_Temel.Calisan_Birim;
+  retrieve $Pozisyon from $Calisan/IK_Temel.Calisan_Pozisyon;
+  declare $AdSoyad String = $Calisan/Ad + ' ' + $Calisan/Soyad;
+  declare $Giris String = if $Calisan/IseGirisTarihi != empty then formatDateTimeUTC($Calisan/IseGirisTarihi, 'dd.MM.yyyy') else '';
+  declare $Gorev String = if $Pozisyon != empty then ' ' + $Pozisyon/Ad + ' olarak' else '';
+  declare $Cikis String = '';
+  if not($Calisan/Aktif) then
+    retrieve $SonCikis from IK_Temel.CalisanHareketi
+      where [IK_Temel.CalisanHareketi_Calisan = $Calisan and HareketTuru = 'Cikis']
+      sort by Tarih desc
+      first;
+    if $SonCikis != empty and $SonCikis/Tarih != empty then
+      set $Cikis = formatDateTimeUTC($SonCikis/Tarih, 'dd.MM.yyyy');
+    end if;
+  end if;
+  declare $Metin String = '## Çalışanın bilgileri
+|Sicil no|' + $Calisan/SicilNo + '
+|Adı soyadı|' + $AdSoyad + '
+|Birimi|' + (if $Birim != empty then $Birim/Ad else '') + '
+|Pozisyonu|' + (if $Pozisyon != empty then $Pozisyon/Ad else '') + '
+|İşe giriş tarihi|' + $Giris;
+  if not($Calisan/Aktif) then
+    set $Metin = $Metin + '
+|İşten ayrılış tarihi|' + $Cikis + '
+
+' + (if $Giris != '' and $Cikis != '' then 'Yukarıda bilgileri yazılı ' + $AdSoyad + ', ' + $Giris + ' – ' + $Cikis + ' tarihleri arasında şirketimizde' + $Gorev + ' çalışmıştır.' else 'Yukarıda bilgileri yazılı ' + $AdSoyad + ' şirketimizde' + $Gorev + ' çalışmıştır.');
+  else
+    set $Metin = $Metin + '
+
+' + (if $Giris != '' then 'Yukarıda bilgileri yazılı ' + $AdSoyad + ', ' + $Giris + ' tarihinden bu yana şirketimizde' + $Gorev + ' çalışmaktadır.' else 'Yukarıda bilgileri yazılı ' + $AdSoyad + ' şirketimizde' + $Gorev + ' çalışmaktadır.');
+  end if;
+  set $Metin = $Metin + '
+
+Bu belge, çalışanın talebi üzerine ilgili makama verilmek üzere düzenlenmiştir.
+
+
+
+>' + formatDateTime([%CurrentDateTime%], 'dd.MM.yyyy') + '
+>' + @Ortak.SirketAdi + '
+>İnsan Kaynakları';
+  return $Metin;
+end;
+
+/**
+ * Calisma belgesini calisan bilgilerinden otomatik uretir ve talebe baglar (SUB_Belge_Hazirla: eski dosya
+ * silinir, Durum = Hazirlandi, denetim kaydi).
+ * @param $BelgeTalebi Calisma belgesi talebi
+ * @returns true ise belge uretildi
+ */
+create or modify microflow "Belge"."SUB_Belge_OtomatikHazirla" (
+  $BelgeTalebi: Belge.BelgeTalebi
+)
+returns Boolean
+folder 'Islemler'
+begin
+  retrieve $Calisan from $BelgeTalebi/Belge.BelgeTalebi_Calisan;
+  if $Calisan = empty then
+    return false;
+  end if;
+  $Metin = call microflow Belge.SUB_Belge_CalismaBelgesiMetni(Calisan = $Calisan);
+  $Dosya = call microflow Belge.SUB_Belge_YeniHazirBelge();
+  $Olusturuldu = call java action Ortak.JA_PdfOlustur(
+    Belge = $Dosya,
+    DosyaAdi = 'Calisma_Belgesi_' + $Calisan/SicilNo + '_' + formatDateTime([%CurrentDateTime%], 'yyyyMMdd') + '.pdf',
+    SirketAdi = @Ortak.SirketAdi,
+    Baslik = 'ÇALIŞMA BELGESİ',
+    Icerik = $Metin,
+    Altbilgi = 'Bu belge İK Portalı tarafından ' + formatDateTime([%CurrentDateTime%], 'dd.MM.yyyy HH:mm') + ' tarihinde oluşturulmuştur.'
+  ) on error without rollback begin
+    log error node 'Belge' 'Çalışma belgesi oluşturulamadı: {1}' with ({1} = $latestError/Message);
+    return false;
+  end error;
+  call microflow Belge.SUB_Belge_Hazirla(BelgeTalebi = $BelgeTalebi, HazirBelge = $Dosya);
+  call microflow Belge.SUB_Belge_TalepDenetle(BelgeTalebi = $BelgeTalebi, Islem = 'Çalışma belgesi otomatik oluşturuldu');
+  return true;
+end;
+
+/**
+ * Otomatik hazirla (Belge_TalepYonetimi): yalnizca IK, yalnizca calisma belgesi talebi, talep Bekliyor
+ * veya Hazirlandi (yeniden uretme).
+ * @param $BelgeTalebi Talep
+ */
+create or modify microflow "Belge"."ACT_Belge_OtomatikHazirla" (
+  $BelgeTalebi: Belge.BelgeTalebi
+)
+folder 'Islemler'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($IKMi) then
+    show message 'Bu işlem için İK yetkisi gerekir.' type Error;
+    return;
+  end if;
+  if $BelgeTalebi/BelgeTuru != Belge.BelgeTuru.CalismaBelgesi then
+    show message 'Otomatik hazırlama yalnızca çalışma belgesi talepleri içindir.' type Warning;
+    return;
+  end if;
+  if $BelgeTalebi/Durum != Belge.BelgeTalepDurumu.Bekliyor and $BelgeTalebi/Durum != Belge.BelgeTalepDurumu.Hazirlandi then
+    show message 'Yalnızca bekleyen veya hazırlanmış talepler için belge hazırlanabilir.' type Error;
+    return;
+  end if;
+  $Hazir = call microflow Belge.SUB_Belge_OtomatikHazirla(BelgeTalebi = $BelgeTalebi);
+  if not($Hazir) then
+    show message 'Çalışma belgesi oluşturulamadı.' type Error;
+    return;
+  end if;
+  show message 'Çalışma belgesi hazırlandı; çalışan Belgelerim sayfasından indirebilir.' type Information;
+end;
+
+-- ===================== Guvenlik =====================
+
+-- Izin formu yalnizca ureten kullaniciya okunur; silme (indirince ve yeni form uretilirken) runtime / microflow yapar.
+revoke delete on entity "Izin"."IzinFormu" from "Izin"."Calisan", "Izin"."Yonetici", "Izin"."IKUzmani";
+
+grant read * on entity "Izin"."IzinFormu" to "Izin"."Calisan"
+  where [Izin.IzinFormu_User = '[%CurrentUser%]'];
+grant read * on entity "Izin"."IzinFormu" to "Izin"."Yonetici"
+  where [Izin.IzinFormu_User = '[%CurrentUser%]'];
+grant read * on entity "Izin"."IzinFormu" to "Izin"."IKUzmani"
+  where [Izin.IzinFormu_User = '[%CurrentUser%]'];
+
+grant execute on microflow Izin.ACT_Izin_FormIndir to Izin.Calisan, Izin.Yonetici, Izin.IKUzmani;
+grant execute on microflow Belge.ACT_Belge_OtomatikHazirla to Belge.IKUzmani;

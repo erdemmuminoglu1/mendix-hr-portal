@@ -1,0 +1,371 @@
+mdl 1;
+-- ASU_DemoVeri (after-startup) ve yardimci alt microflow'lar.
+-- Yalnizca veritabaninda hic Birim yoksa calisir (bos veritabani = ilk kurulum).
+
+/**
+ * Demo birim olusturur ve kaydeder.
+ * @param $Ad Birim adi
+ * @param $Kod Birim kodu
+ * @param $UstBirim Ust birim (bos olabilir)
+ * @returns Olusturulan birim
+ */
+create or modify microflow "Ortak"."SUB_DemoBirim" (
+  $Ad: String,
+  $Kod: String,
+  $UstBirim: IK_Temel.Birim
+)
+returns IK_Temel.Birim as $Birim
+folder 'DemoVeri'
+begin
+  $Birim = create IK_Temel.Birim (Ad = $Ad, Kod = $Kod, IK_Temel.Birim_UstBirim = $UstBirim) commit;
+  return $Birim;
+end;
+
+/**
+ * Demo pozisyon olusturur ve kaydeder.
+ * @param $Ad Pozisyon adi
+ * @param $Kod Pozisyon kodu
+ * @param $Birim Pozisyonun bagli oldugu birim
+ * @returns Olusturulan pozisyon
+ */
+create or modify microflow "Ortak"."SUB_DemoPozisyon" (
+  $Ad: String,
+  $Kod: String,
+  $Birim: IK_Temel.Birim
+)
+returns IK_Temel.Pozisyon as $Pozisyon
+folder 'DemoVeri'
+begin
+  $Pozisyon = create IK_Temel.Pozisyon (Ad = $Ad, Kod = $Kod, IK_Temel.Pozisyon_Birim = $Birim) commit;
+  return $Pozisyon;
+end;
+
+/**
+ * Demo calisan ve ise giris hareketini olusturur.
+ * Tarihler 'yyyy-MM-dd' metni olarak gelir ve UTC olarak saklanir (attribute'lar not localized).
+ * @param $SicilNo Sicil numarasi
+ * @param $Ad Ad
+ * @param $Soyad Soyad
+ * @param $Eposta E-posta
+ * @param $Telefon Telefon
+ * @param $DogumTarihi Dogum tarihi (yyyy-MM-dd)
+ * @param $IseGirisTarihi Ise giris tarihi (yyyy-MM-dd)
+ * @param $YakaTipi Beyaz / mavi yaka
+ * @param $Lokasyon Izmir / Manisa
+ * @param $Birim Birim
+ * @param $Pozisyon Pozisyon
+ * @param $Yonetici Yonetici (bos olabilir)
+ * @returns Olusturulan calisan
+ */
+create or modify microflow "Ortak"."SUB_DemoCalisan" (
+  $SicilNo: String,
+  $Ad: String,
+  $Soyad: String,
+  $Eposta: String,
+  $Telefon: String,
+  $DogumTarihi: String,
+  $IseGirisTarihi: String,
+  $YakaTipi: enum IK_Temel.YakaTipi,
+  $Lokasyon: enum IK_Temel.Lokasyon,
+  $Birim: IK_Temel.Birim,
+  $Pozisyon: IK_Temel.Pozisyon,
+  $Yonetici: IK_Temel.Calisan
+)
+returns IK_Temel.Calisan as $Calisan
+folder 'DemoVeri'
+begin
+  $Calisan = create IK_Temel.Calisan (
+    SicilNo = $SicilNo,
+    Ad = $Ad,
+    Soyad = $Soyad,
+    Eposta = $Eposta,
+    Telefon = $Telefon,
+    DogumTarihi = parseDateTimeUTC($DogumTarihi, 'yyyy-MM-dd'),
+    IseGirisTarihi = parseDateTimeUTC($IseGirisTarihi, 'yyyy-MM-dd'),
+    YakaTipi = $YakaTipi,
+    Lokasyon = $Lokasyon,
+    Aktif = true,
+    IK_Temel.Calisan_Birim = $Birim,
+    IK_Temel.Calisan_Pozisyon = $Pozisyon,
+    IK_Temel.Calisan_Yonetici = $Yonetici
+  ) commit;
+  $Hareket = create IK_Temel.CalisanHareketi (
+    HareketTuru = IK_Temel.HareketTuru.IseGiris,
+    Tarih = $Calisan/IseGirisTarihi,
+    YeniDeger = $Pozisyon/Ad,
+    Aciklama = 'Demo veri: işe giriş kaydı',
+    IK_Temel.CalisanHareketi_Calisan = $Calisan
+  ) commit;
+  return $Calisan;
+end;
+
+/**
+ * Demo izin turu olusturur ve kaydeder.
+ * @param $Ad Izin turu adi
+ * @param $YillikIzinMi Yillik izin mi
+ * @param $UcretliMi Ucretli mi
+ * @param $BelgeGerekli Belge gerekli mi
+ * @param $IKOnayiGerekli IK ikinci onayi gerekli mi
+ * @param $MaksGun Azami gun (0 = sinirsiz / yasal hakka gore)
+ * @param $GecmisTarihliOlabilir Gecmis tarihli talep edilebilir mi (raporlu izin)
+ */
+create or modify microflow "Ortak"."SUB_DemoIzinTuru" (
+  $Ad: String,
+  $YillikIzinMi: Boolean,
+  $UcretliMi: Boolean,
+  $BelgeGerekli: Boolean,
+  $IKOnayiGerekli: Boolean,
+  $MaksGun: Integer,
+  $GecmisTarihliOlabilir: Boolean
+)
+folder 'DemoVeri'
+begin
+  $Tur = create Izin.IzinTuru (
+    Ad = $Ad,
+    YillikIzinMi = $YillikIzinMi,
+    UcretliMi = $UcretliMi,
+    BelgeGerekli = $BelgeGerekli,
+    IKOnayiGerekli = $IKOnayiGerekli,
+    MaksGun = $MaksGun,
+    GecmisTarihliOlabilir = $GecmisTarihliOlabilir
+  ) commit;
+end;
+
+/**
+ * Demo resmi tatil olusturur ve kaydeder.
+ * @param $Tarih Tarih (yyyy-MM-dd)
+ * @param $Ad Tatil adi
+ * @param $YarimGun Yarim gun mu (arife)
+ */
+create or modify microflow "Ortak"."SUB_DemoResmiTatil" (
+  $Tarih: String,
+  $Ad: String,
+  $YarimGun: Boolean
+)
+folder 'DemoVeri'
+begin
+  $Tatil = create Izin.ResmiTatil (
+    Tarih = parseDateTimeUTC($Tarih, 'yyyy-MM-dd'),
+    Ad = $Ad,
+    YarimGun = $YarimGun
+  ) commit;
+end;
+
+/**
+ * Test kullanicisi (Administration.Account) olusturur, user role'u atar ve calisana baglar.
+ * Kullanici zaten varsa hicbir sey yapmaz.
+ * @param $KullaniciAdi Oturum acma adi
+ * @param $Sifre Sifre
+ * @param $RolAdi User role adi (Calisan, Yonetici, IK, Admin)
+ * @param $Calisan Baglanacak calisan
+ */
+create or modify microflow "Ortak"."SUB_DemoKullanici" (
+  $KullaniciAdi: String,
+  $Sifre: String,
+  $RolAdi: String,
+  $Calisan: IK_Temel.Calisan
+)
+folder 'DemoVeri'
+begin
+  retrieve $MevcutKullanici from System.User
+    where Name = $KullaniciAdi
+    first;
+  if $MevcutKullanici != empty then
+    log info node 'DemoVeri' 'Kullanıcı zaten var: ' + $KullaniciAdi;
+    return;
+  end if;
+  retrieve $Rol from System.UserRole
+    where Name = $RolAdi
+    first;
+  if $Rol = empty then
+    log error node 'DemoVeri' 'User role bulunamadı: ' + $RolAdi;
+    return;
+  end if;
+  $Hesap = create Administration.Account (
+    Name = $KullaniciAdi,
+    Password = $Sifre,
+    FullName = $Calisan/Ad + ' ' + $Calisan/Soyad,
+    Email = $Calisan/Eposta,
+    IsLocalUser = true,
+    System.UserRoles = $Rol
+  ) commit;
+  change $Calisan (IK_Temel.Calisan_Account = $Hesap) commit;
+  log info node 'DemoVeri' 'Test kullanıcısı oluşturuldu: ' + $KullaniciAdi + ' (' + $RolAdi + ')';
+end;
+
+/**
+ * Demo izin turlerini olusturur (Yillik, Mazeret, Raporlu, Ucretsiz, Evlilik, Dogum, Babalik, Olum).
+ */
+create or modify microflow "Ortak"."SUB_DemoIzinTurleri" ()
+folder 'DemoVeri'
+begin
+  -- Izin turleri (MaksGun 0 = yasal hakka / kidem hesabina gore)
+  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Yıllık İzin', YillikIzinMi = true, UcretliMi = true, BelgeGerekli = false, IKOnayiGerekli = false, MaksGun = 0, GecmisTarihliOlabilir = false);
+  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Mazeret İzni', YillikIzinMi = false, UcretliMi = true, BelgeGerekli = false, IKOnayiGerekli = false, MaksGun = 3, GecmisTarihliOlabilir = false);
+  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Raporlu İzin', YillikIzinMi = false, UcretliMi = false, BelgeGerekli = true, IKOnayiGerekli = true, MaksGun = 0, GecmisTarihliOlabilir = true);
+  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Ücretsiz İzin', YillikIzinMi = false, UcretliMi = false, BelgeGerekli = false, IKOnayiGerekli = true, MaksGun = 180, GecmisTarihliOlabilir = false);
+  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Evlilik İzni', YillikIzinMi = false, UcretliMi = true, BelgeGerekli = true, IKOnayiGerekli = false, MaksGun = 3, GecmisTarihliOlabilir = false);
+  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Doğum İzni', YillikIzinMi = false, UcretliMi = false, BelgeGerekli = true, IKOnayiGerekli = false, MaksGun = 112, GecmisTarihliOlabilir = false);
+  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Babalık İzni', YillikIzinMi = false, UcretliMi = true, BelgeGerekli = true, IKOnayiGerekli = false, MaksGun = 5, GecmisTarihliOlabilir = false);
+  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Ölüm İzni', YillikIzinMi = false, UcretliMi = true, BelgeGerekli = false, IKOnayiGerekli = false, MaksGun = 3, GecmisTarihliOlabilir = false);
+end;
+
+/**
+ * 2026 resmi tatillerini olusturur (arifeler yarim gun).
+ */
+create or modify microflow "Ortak"."SUB_DemoResmiTatiller2026" ()
+folder 'DemoVeri'
+begin
+  -- 2026 resmi tatilleri (arifeler yarim gun)
+  call microflow Ortak.SUB_DemoResmiTatil(Tarih = '2026-01-01', Ad = 'Yılbaşı', YarimGun = false);
+  call microflow Ortak.SUB_DemoResmiTatil(Tarih = '2026-03-19', Ad = 'Ramazan Bayramı Arifesi', YarimGun = true);
+  call microflow Ortak.SUB_DemoResmiTatil(Tarih = '2026-03-20', Ad = 'Ramazan Bayramı 1. Gün', YarimGun = false);
+  call microflow Ortak.SUB_DemoResmiTatil(Tarih = '2026-03-21', Ad = 'Ramazan Bayramı 2. Gün', YarimGun = false);
+  call microflow Ortak.SUB_DemoResmiTatil(Tarih = '2026-03-22', Ad = 'Ramazan Bayramı 3. Gün', YarimGun = false);
+  call microflow Ortak.SUB_DemoResmiTatil(Tarih = '2026-04-23', Ad = 'Ulusal Egemenlik ve Çocuk Bayramı', YarimGun = false);
+  call microflow Ortak.SUB_DemoResmiTatil(Tarih = '2026-05-01', Ad = 'Emek ve Dayanışma Günü', YarimGun = false);
+  call microflow Ortak.SUB_DemoResmiTatil(Tarih = '2026-05-19', Ad = 'Atatürk''ü Anma, Gençlik ve Spor Bayramı', YarimGun = false);
+  call microflow Ortak.SUB_DemoResmiTatil(Tarih = '2026-05-26', Ad = 'Kurban Bayramı Arifesi', YarimGun = true);
+  call microflow Ortak.SUB_DemoResmiTatil(Tarih = '2026-05-27', Ad = 'Kurban Bayramı 1. Gün', YarimGun = false);
+  call microflow Ortak.SUB_DemoResmiTatil(Tarih = '2026-05-28', Ad = 'Kurban Bayramı 2. Gün', YarimGun = false);
+  call microflow Ortak.SUB_DemoResmiTatil(Tarih = '2026-05-29', Ad = 'Kurban Bayramı 3. Gün', YarimGun = false);
+  call microflow Ortak.SUB_DemoResmiTatil(Tarih = '2026-05-30', Ad = 'Kurban Bayramı 4. Gün', YarimGun = false);
+  call microflow Ortak.SUB_DemoResmiTatil(Tarih = '2026-07-15', Ad = 'Demokrasi ve Millî Birlik Günü', YarimGun = false);
+  call microflow Ortak.SUB_DemoResmiTatil(Tarih = '2026-08-30', Ad = 'Zafer Bayramı', YarimGun = false);
+  call microflow Ortak.SUB_DemoResmiTatil(Tarih = '2026-10-28', Ad = 'Cumhuriyet Bayramı Arifesi', YarimGun = true);
+  call microflow Ortak.SUB_DemoResmiTatil(Tarih = '2026-10-29', Ad = 'Cumhuriyet Bayramı', YarimGun = false);
+end;
+
+/**
+ * After-startup: bos veritabanina demo veri yukler (Karacam Endustri A.S.).
+ * Veritabaninda en az bir Birim varsa hicbir sey yapmaz.
+ * 9 birim, 15 pozisyon, 25 calisan (yoneticiler dahil), 8 izin turu, 2026 resmi tatilleri,
+ * test kullanicilari calisan1 (Calisan), yonetici1 (Yonetici), ik1 (IK).
+ * @returns Her zaman true (baslatmayi engellemez)
+ */
+create or modify microflow "Ortak"."ASU_DemoVeri" ()
+returns Boolean as $Sonuc
+folder 'DemoVeri'
+begin
+  retrieve $MevcutBirim from IK_Temel.Birim first;
+  if $MevcutBirim != empty then
+    log info node 'DemoVeri' 'Veritabanında veri var; demo veri yüklenmedi.';
+    return true;
+  end if;
+  log info node 'DemoVeri' 'Demo veri yükleniyor...';
+
+  -- Birimler
+  $GM = call microflow Ortak.SUB_DemoBirim(Ad = 'Genel Müdürlük', Kod = 'GM', UstBirim = empty);
+  $IK = call microflow Ortak.SUB_DemoBirim(Ad = 'İnsan Kaynakları', Kod = 'IK', UstBirim = $GM);
+  $FIN = call microflow Ortak.SUB_DemoBirim(Ad = 'Finans', Kod = 'FIN', UstBirim = $GM);
+  $SAT = call microflow Ortak.SUB_DemoBirim(Ad = 'Satış', Kod = 'SAT', UstBirim = $GM);
+  $SAS = call microflow Ortak.SUB_DemoBirim(Ad = 'Satın Alma', Kod = 'SAS', UstBirim = $GM);
+  $URT = call microflow Ortak.SUB_DemoBirim(Ad = 'Üretim', Kod = 'URT', UstBirim = $GM);
+  $KAL = call microflow Ortak.SUB_DemoBirim(Ad = 'Kalite', Kod = 'KAL', UstBirim = $GM);
+  $DEP = call microflow Ortak.SUB_DemoBirim(Ad = 'Depo ve Lojistik', Kod = 'DEP', UstBirim = $GM);
+  $BT = call microflow Ortak.SUB_DemoBirim(Ad = 'Bilgi İşlem', Kod = 'BT', UstBirim = $GM);
+
+  -- Pozisyonlar
+  $P_GM = call microflow Ortak.SUB_DemoPozisyon(Ad = 'Genel Müdür', Kod = 'GM-01', Birim = $GM);
+  $P_IKM = call microflow Ortak.SUB_DemoPozisyon(Ad = 'İK Müdürü', Kod = 'IK-01', Birim = $IK);
+  $P_IKU = call microflow Ortak.SUB_DemoPozisyon(Ad = 'İK Uzmanı', Kod = 'IK-02', Birim = $IK);
+  $P_FINM = call microflow Ortak.SUB_DemoPozisyon(Ad = 'Finans Müdürü', Kod = 'FIN-01', Birim = $FIN);
+  $P_MUH = call microflow Ortak.SUB_DemoPozisyon(Ad = 'Muhasebe Uzmanı', Kod = 'FIN-02', Birim = $FIN);
+  $P_SATM = call microflow Ortak.SUB_DemoPozisyon(Ad = 'Satış Müdürü', Kod = 'SAT-01', Birim = $SAT);
+  $P_SATT = call microflow Ortak.SUB_DemoPozisyon(Ad = 'Satış Temsilcisi', Kod = 'SAT-02', Birim = $SAT);
+  $P_SAS = call microflow Ortak.SUB_DemoPozisyon(Ad = 'Satın Alma Uzmanı', Kod = 'SAS-01', Birim = $SAS);
+  $P_URTM = call microflow Ortak.SUB_DemoPozisyon(Ad = 'Üretim Müdürü', Kod = 'URT-01', Birim = $URT);
+  $P_VARD = call microflow Ortak.SUB_DemoPozisyon(Ad = 'Vardiya Amiri', Kod = 'URT-02', Birim = $URT);
+  $P_OPR = call microflow Ortak.SUB_DemoPozisyon(Ad = 'Ekstrüzyon Operatörü', Kod = 'URT-03', Birim = $URT);
+  $P_KAL = call microflow Ortak.SUB_DemoPozisyon(Ad = 'Kalite Kontrol Uzmanı', Kod = 'KAL-01', Birim = $KAL);
+  $P_DEPS = call microflow Ortak.SUB_DemoPozisyon(Ad = 'Depo Sorumlusu', Kod = 'DEP-01', Birim = $DEP);
+  $P_FORK = call microflow Ortak.SUB_DemoPozisyon(Ad = 'Forklift Operatörü', Kod = 'DEP-02', Birim = $DEP);
+  $P_BT = call microflow Ortak.SUB_DemoPozisyon(Ad = 'BT Uzmanı', Kod = 'BT-01', Birim = $BT);
+
+  -- Calisanlar (yoneticiler once). Kidem ve yas dagilimi izin kurallarini test etmek icin cesitli.
+  $C01 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0001', Ad = 'Ahmet', Soyad = 'Karaçam', Eposta = 'ahmet.karacam@karacam.com.tr', Telefon = '0532 100 0001', DogumTarihi = '1965-04-12', IseGirisTarihi = '2005-02-01', YakaTipi = IK_Temel.YakaTipi.BeyazYaka, Lokasyon = IK_Temel.Lokasyon.Izmir, Birim = $GM, Pozisyon = $P_GM, Yonetici = empty);
+  $C02 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0002', Ad = 'Selin', Soyad = 'Aydın', Eposta = 'selin.aydin@karacam.com.tr', Telefon = '0532 100 0002', DogumTarihi = '1980-09-23', IseGirisTarihi = '2012-03-15', YakaTipi = IK_Temel.YakaTipi.BeyazYaka, Lokasyon = IK_Temel.Lokasyon.Izmir, Birim = $IK, Pozisyon = $P_IKM, Yonetici = $C01);
+  $C03 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0003', Ad = 'Burak', Soyad = 'Demir', Eposta = 'burak.demir@karacam.com.tr', Telefon = '0532 100 0003', DogumTarihi = '1992-01-30', IseGirisTarihi = '2019-06-03', YakaTipi = IK_Temel.YakaTipi.BeyazYaka, Lokasyon = IK_Temel.Lokasyon.Izmir, Birim = $IK, Pozisyon = $P_IKU, Yonetici = $C02);
+  $C04 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0004', Ad = 'Hakan', Soyad = 'Yılmaz', Eposta = 'hakan.yilmaz@karacam.com.tr', Telefon = '0532 100 0004', DogumTarihi = '1975-11-05', IseGirisTarihi = '2008-01-07', YakaTipi = IK_Temel.YakaTipi.BeyazYaka, Lokasyon = IK_Temel.Lokasyon.Izmir, Birim = $FIN, Pozisyon = $P_FINM, Yonetici = $C01);
+  $C05 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0005', Ad = 'Elif', Soyad = 'Şahin', Eposta = 'elif.sahin@karacam.com.tr', Telefon = '0532 100 0005', DogumTarihi = '1995-07-14', IseGirisTarihi = '2022-09-01', YakaTipi = IK_Temel.YakaTipi.BeyazYaka, Lokasyon = IK_Temel.Lokasyon.Izmir, Birim = $FIN, Pozisyon = $P_MUH, Yonetici = $C04);
+  $C06 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0006', Ad = 'Murat', Soyad = 'Kaya', Eposta = 'murat.kaya@karacam.com.tr', Telefon = '0532 100 0006', DogumTarihi = '1978-03-19', IseGirisTarihi = '2010-05-10', YakaTipi = IK_Temel.YakaTipi.BeyazYaka, Lokasyon = IK_Temel.Lokasyon.Izmir, Birim = $SAT, Pozisyon = $P_SATM, Yonetici = $C01);
+  $C07 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0007', Ad = 'Zeynep', Soyad = 'Çelik', Eposta = 'zeynep.celik@karacam.com.tr', Telefon = '0532 100 0007', DogumTarihi = '1997-12-02', IseGirisTarihi = '2025-08-18', YakaTipi = IK_Temel.YakaTipi.BeyazYaka, Lokasyon = IK_Temel.Lokasyon.Izmir, Birim = $SAT, Pozisyon = $P_SATT, Yonetici = $C06);
+  $C08 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0008', Ad = 'Emre', Soyad = 'Koç', Eposta = 'emre.koc@karacam.com.tr', Telefon = '0532 100 0008', DogumTarihi = '1990-06-25', IseGirisTarihi = '2016-04-04', YakaTipi = IK_Temel.YakaTipi.BeyazYaka, Lokasyon = IK_Temel.Lokasyon.Izmir, Birim = $SAT, Pozisyon = $P_SATT, Yonetici = $C06);
+  $C09 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0009', Ad = 'Ayşe', Soyad = 'Arslan', Eposta = 'ayse.arslan@karacam.com.tr', Telefon = '0532 100 0009', DogumTarihi = '1988-02-11', IseGirisTarihi = '2014-10-20', YakaTipi = IK_Temel.YakaTipi.BeyazYaka, Lokasyon = IK_Temel.Lokasyon.Izmir, Birim = $SAS, Pozisyon = $P_SAS, Yonetici = $C01);
+  $C10 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0010', Ad = 'Mehmet', Soyad = 'Öztürk', Eposta = 'mehmet.ozturk@karacam.com.tr', Telefon = '0532 100 0010', DogumTarihi = '1970-08-08', IseGirisTarihi = '2006-09-01', YakaTipi = IK_Temel.YakaTipi.BeyazYaka, Lokasyon = IK_Temel.Lokasyon.Manisa, Birim = $URT, Pozisyon = $P_URTM, Yonetici = $C01);
+  $C11 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0011', Ad = 'Ali', Soyad = 'Yıldız', Eposta = 'ali.yildiz@karacam.com.tr', Telefon = '0532 100 0011', DogumTarihi = '1982-05-17', IseGirisTarihi = '2011-01-10', YakaTipi = IK_Temel.YakaTipi.MaviYaka, Lokasyon = IK_Temel.Lokasyon.Manisa, Birim = $URT, Pozisyon = $P_VARD, Yonetici = $C10);
+  $C12 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0012', Ad = 'Hüseyin', Soyad = 'Aksoy', Eposta = 'huseyin.aksoy@karacam.com.tr', Telefon = '0532 100 0012', DogumTarihi = '1974-10-03', IseGirisTarihi = '2009-03-02', YakaTipi = IK_Temel.YakaTipi.MaviYaka, Lokasyon = IK_Temel.Lokasyon.Manisa, Birim = $URT, Pozisyon = $P_VARD, Yonetici = $C10);
+  $C13 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0013', Ad = 'Mustafa', Soyad = 'Polat', Eposta = 'mustafa.polat@karacam.com.tr', Telefon = '0532 100 0013', DogumTarihi = '2008-12-10', IseGirisTarihi = '2025-09-01', YakaTipi = IK_Temel.YakaTipi.MaviYaka, Lokasyon = IK_Temel.Lokasyon.Manisa, Birim = $URT, Pozisyon = $P_OPR, Yonetici = $C11);
+  $C14 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0014', Ad = 'Kemal', Soyad = 'Güneş', Eposta = 'kemal.gunes@karacam.com.tr', Telefon = '0532 100 0014', DogumTarihi = '1985-01-09', IseGirisTarihi = '2013-07-15', YakaTipi = IK_Temel.YakaTipi.MaviYaka, Lokasyon = IK_Temel.Lokasyon.Manisa, Birim = $URT, Pozisyon = $P_OPR, Yonetici = $C11);
+  $C15 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0015', Ad = 'İbrahim', Soyad = 'Doğan', Eposta = 'ibrahim.dogan@karacam.com.tr', Telefon = '0532 100 0015', DogumTarihi = '1999-11-27', IseGirisTarihi = '2021-02-01', YakaTipi = IK_Temel.YakaTipi.MaviYaka, Lokasyon = IK_Temel.Lokasyon.Manisa, Birim = $URT, Pozisyon = $P_OPR, Yonetici = $C11);
+  $C16 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0016', Ad = 'Osman', Soyad = 'Kurt', Eposta = 'osman.kurt@karacam.com.tr', Telefon = '0532 100 0016', DogumTarihi = '1972-07-30', IseGirisTarihi = '2004-05-03', YakaTipi = IK_Temel.YakaTipi.MaviYaka, Lokasyon = IK_Temel.Lokasyon.Manisa, Birim = $URT, Pozisyon = $P_OPR, Yonetici = $C12);
+  $C17 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0017', Ad = 'Fatma', Soyad = 'Özdemir', Eposta = 'fatma.ozdemir@karacam.com.tr', Telefon = '0532 100 0017', DogumTarihi = '1994-03-08', IseGirisTarihi = '2018-11-12', YakaTipi = IK_Temel.YakaTipi.MaviYaka, Lokasyon = IK_Temel.Lokasyon.Manisa, Birim = $URT, Pozisyon = $P_OPR, Yonetici = $C12);
+  $C18 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0018', Ad = 'Gülşen', Soyad = 'Aslan', Eposta = 'gulsen.aslan@karacam.com.tr', Telefon = '0532 100 0018', DogumTarihi = '1987-09-16', IseGirisTarihi = '2015-01-05', YakaTipi = IK_Temel.YakaTipi.BeyazYaka, Lokasyon = IK_Temel.Lokasyon.Manisa, Birim = $KAL, Pozisyon = $P_KAL, Yonetici = $C01);
+  $C19 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0019', Ad = 'Serkan', Soyad = 'Bulut', Eposta = 'serkan.bulut@karacam.com.tr', Telefon = '0532 100 0019', DogumTarihi = '1993-05-05', IseGirisTarihi = '2020-03-16', YakaTipi = IK_Temel.YakaTipi.BeyazYaka, Lokasyon = IK_Temel.Lokasyon.Manisa, Birim = $KAL, Pozisyon = $P_KAL, Yonetici = $C18);
+  $C20 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0020', Ad = 'Ramazan', Soyad = 'Erdoğan', Eposta = 'ramazan.erdogan@karacam.com.tr', Telefon = '0532 100 0020', DogumTarihi = '1980-12-12', IseGirisTarihi = '2010-08-02', YakaTipi = IK_Temel.YakaTipi.MaviYaka, Lokasyon = IK_Temel.Lokasyon.Manisa, Birim = $DEP, Pozisyon = $P_DEPS, Yonetici = $C01);
+  $C21 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0021', Ad = 'Yusuf', Soyad = 'Kılıç', Eposta = 'yusuf.kilic@karacam.com.tr', Telefon = '0532 100 0021', DogumTarihi = '1996-02-28', IseGirisTarihi = '2023-04-10', YakaTipi = IK_Temel.YakaTipi.MaviYaka, Lokasyon = IK_Temel.Lokasyon.Manisa, Birim = $DEP, Pozisyon = $P_FORK, Yonetici = $C20);
+  $C22 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0022', Ad = 'Hasan', Soyad = 'Çetin', Eposta = 'hasan.cetin@karacam.com.tr', Telefon = '0532 100 0022', DogumTarihi = '1968-06-06', IseGirisTarihi = '2001-09-17', YakaTipi = IK_Temel.YakaTipi.MaviYaka, Lokasyon = IK_Temel.Lokasyon.Manisa, Birim = $DEP, Pozisyon = $P_FORK, Yonetici = $C20);
+  $C23 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0023', Ad = 'Can', Soyad = 'Yavuz', Eposta = 'can.yavuz@karacam.com.tr', Telefon = '0532 100 0023', DogumTarihi = '1991-10-10', IseGirisTarihi = '2017-02-13', YakaTipi = IK_Temel.YakaTipi.BeyazYaka, Lokasyon = IK_Temel.Lokasyon.Izmir, Birim = $BT, Pozisyon = $P_BT, Yonetici = $C01);
+  $C24 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0024', Ad = 'Deniz', Soyad = 'Uçar', Eposta = 'deniz.ucar@karacam.com.tr', Telefon = '0532 100 0024', DogumTarihi = '2000-04-04', IseGirisTarihi = '2026-01-12', YakaTipi = IK_Temel.YakaTipi.BeyazYaka, Lokasyon = IK_Temel.Lokasyon.Izmir, Birim = $FIN, Pozisyon = $P_MUH, Yonetici = $C04);
+  $C25 = call microflow Ortak.SUB_DemoCalisan(SicilNo = 'KE0025', Ad = 'Merve', Soyad = 'Kaplan', Eposta = 'merve.kaplan@karacam.com.tr', Telefon = '0532 100 0025', DogumTarihi = '1998-08-19', IseGirisTarihi = '2024-02-05', YakaTipi = IK_Temel.YakaTipi.BeyazYaka, Lokasyon = IK_Temel.Lokasyon.Izmir, Birim = $SAT, Pozisyon = $P_SATT, Yonetici = $C06);
+
+  -- Tanimlar
+  call microflow Ortak.SUB_DemoIzinTurleri();
+  call microflow Ortak.SUB_DemoResmiTatiller2026();
+
+  -- Test kullanicilari. Parola politikasina takilirsa demo veri korunur, hata loglanir.
+  call microflow Ortak.SUB_DemoKullanici(KullaniciAdi = 'calisan1', Sifre = 'Karacam-Test-2026', RolAdi = 'Calisan', Calisan = $C14) on error without rollback begin
+    log error node 'DemoVeri' 'calisan1 oluşturulamadı: ' + $latestError/Message;
+  end error;
+  call microflow Ortak.SUB_DemoKullanici(KullaniciAdi = 'yonetici1', Sifre = 'Karacam-Test-2026', RolAdi = 'Yonetici', Calisan = $C11) on error without rollback begin
+    log error node 'DemoVeri' 'yonetici1 oluşturulamadı: ' + $latestError/Message;
+  end error;
+  call microflow Ortak.SUB_DemoKullanici(KullaniciAdi = 'ik1', Sifre = 'Karacam-Test-2026', RolAdi = 'IK', Calisan = $C03) on error without rollback begin
+    log error node 'DemoVeri' 'ik1 oluşturulamadı: ' + $latestError/Message;
+  end error;
+
+  log info node 'DemoVeri' 'Demo veri yüklendi: 9 birim, 15 pozisyon, 25 çalışan, 8 izin türü, 17 resmi tatil.';
+  return true;
+end;
+
+/**
+ * Dil adlari: runtime System.Language kayitlarini Ingilizce adla (or. 'Turkish, Turkey') olusturur; sag ustteki dil
+ * seciminde Turkce ad gorunsun diye her baslangicta duzeltilir (kayit zaten dogruysa yazmaz).
+ */
+create or modify microflow "Ortak"."SUB_Dil_Adlari" ()
+folder 'Baslangic'
+begin
+  retrieve $Turkce from System.Language where [Code = 'tr_TR'] first;
+  if $Turkce != empty and $Turkce/Description != 'Türkçe' then
+    change $Turkce (Description = 'Türkçe') commit;
+  end if;
+end;
+
+/**
+ * Vitrin verisi icin yer tutucu; gercek govde 24_vitrin_veri.mdl'de (sabit kapaliysa hicbir sey yapmaz).
+ */
+create or modify microflow "Ortak"."SUB_VitrinVeri" ()
+folder 'DemoVeri'
+begin
+  log debug node 'DemoVeri' 'Vitrin verisi kapali.';
+end;
+
+/**
+ * Uygulamanin after-startup microflow'u: dil adlari, ardindan (veritabani bossa) demo veri.
+ * @returns true
+ */
+create or modify microflow "Ortak"."ASU_Baslangic" ()
+returns Boolean
+folder 'Baslangic'
+begin
+  call microflow Ortak.SUB_Dil_Adlari();
+  $Demo = call microflow Ortak.ASU_DemoVeri();
+  -- Vitrin verisi (yalnizca Ortak.VitrinVeriYukle = true iken; gercek govde 24_vitrin_veri.mdl'de).
+  call microflow Ortak.SUB_VitrinVeri();
+  -- duyuru hedef kitleleri (eski verilerin ilk hesabi, kacirilmis calisan degisiklikleri).
+  call microflow Icerik.SUB_Duyuru_TumHedefleriYenile();
+  return true;
+end;
+
+-- after-startup ASU_DemoVeri'den ASU_Baslangic'a alindi (ASU_DemoVeri onun icinden cagrilir).
+alter settings runtime (AfterStartupMicroflow: 'Ortak.ASU_Baslangic');

@@ -1,0 +1,684 @@
+mdl 1;
+-- IK calisan yonetimi (liste, duzenleme, hareketler) ve versiyonlu gorev tanimlari (IK_Temel).
+-- Calisan, CalisanHareketi ve GorevTanimi yalnizca bu microflow'larla olusur / silinir (03_guvenlik.mdl).
+-- Calisanin kullanici hesabi (Calisan_Account) burada baglanmaz: IK rolu Administration.Account listesini okuyamaz;
+-- hesap eslestirmesi sistem yoneticisinin isi olarak kaldi (DURUM.md acik noktalar).
+
+-- ===================== Dogrulama (VAL_) =====================
+
+/**
+ * Calisan kaydetme dogrulamasi: sicil, ad, soyad, ise giris zorunlu; sicil benzersiz; yonetici kendisi olamaz.
+ * @param $Calisan Calisan
+ * @returns true ise gecerli
+ */
+create or modify microflow "IK_Temel"."VAL_Calisan_Kaydet" (
+  $Calisan: IK_Temel.Calisan
+)
+returns Boolean as $Gecerli
+folder 'Dogrulama'
+begin
+  declare $Gecerli Boolean = true;
+  if trim($Calisan/SicilNo) = '' then
+    set $Gecerli = false;
+    validation feedback $Calisan/SicilNo message 'Sicil numarasını giriniz.';
+  else
+    declare $Sicil String = trim($Calisan/SicilNo);
+    retrieve $Ayni from IK_Temel.Calisan where [SicilNo = $Sicil and id != $Calisan] first;
+    if $Ayni != empty then
+      set $Gecerli = false;
+      validation feedback $Calisan/SicilNo message 'Bu sicil numarası {1} {2} için kullanılıyor.' with ({1} = $Ayni/Ad, {2} = $Ayni/Soyad);
+    end if;
+  end if;
+  if trim($Calisan/Ad) = '' then
+    set $Gecerli = false;
+    validation feedback $Calisan/Ad message 'Adı giriniz.';
+  end if;
+  if trim($Calisan/Soyad) = '' then
+    set $Gecerli = false;
+    validation feedback $Calisan/Soyad message 'Soyadı giriniz.';
+  end if;
+  if $Calisan/IseGirisTarihi = empty then
+    set $Gecerli = false;
+    validation feedback $Calisan/IseGirisTarihi message 'İşe giriş tarihini giriniz.';
+  end if;
+  retrieve $Yonetici from $Calisan/IK_Temel.Calisan_Yonetici;
+  if $Yonetici != empty and $Yonetici = $Calisan then
+    set $Gecerli = false;
+    validation feedback $Calisan/IK_Temel.Calisan_Yonetici message 'Çalışan kendi yöneticisi olamaz.';
+  end if;
+  return $Gecerli;
+end;
+
+/**
+ * Hareket dogrulamasi: tur ve tarih zorunlu.
+ * @param $Hareket Hareket
+ * @returns true ise gecerli
+ */
+create or modify microflow "IK_Temel"."VAL_Hareket_Kaydet" (
+  $Hareket: IK_Temel.CalisanHareketi
+)
+returns Boolean as $Gecerli
+folder 'Dogrulama'
+begin
+  declare $Gecerli Boolean = true;
+  if $Hareket/HareketTuru = empty then
+    set $Gecerli = false;
+    validation feedback $Hareket/HareketTuru message 'Hareket türünü seçiniz.';
+  end if;
+  if $Hareket/Tarih = empty then
+    set $Gecerli = false;
+    validation feedback $Hareket/Tarih message 'Tarihi giriniz.';
+  end if;
+  return $Gecerli;
+end;
+
+/**
+ * Gorev tanimi dogrulamasi: pozisyon ve amac zorunlu, versiyon >= 1, ayni pozisyonda ayni versiyon tek.
+ * @param $Tanim Gorev tanimi
+ * @returns true ise gecerli
+ */
+create or modify microflow "IK_Temel"."VAL_GorevTanimi_Kaydet" (
+  $Tanim: IK_Temel.GorevTanimi
+)
+returns Boolean as $Gecerli
+folder 'Dogrulama'
+begin
+  declare $Gecerli Boolean = true;
+  retrieve $Pozisyon from $Tanim/IK_Temel.GorevTanimi_Pozisyon;
+  if $Pozisyon = empty then
+    set $Gecerli = false;
+    validation feedback $Tanim/IK_Temel.GorevTanimi_Pozisyon message 'Pozisyonu seçiniz.';
+  end if;
+  if trim($Tanim/Amac) = '' then
+    set $Gecerli = false;
+    validation feedback $Tanim/Amac message 'Görevin amacını yazınız.';
+  end if;
+  if $Tanim/Versiyon = empty or $Tanim/Versiyon < 1 then
+    set $Gecerli = false;
+    validation feedback $Tanim/Versiyon message 'Versiyon 1 veya daha büyük olmalıdır.';
+  elsif $Pozisyon != empty then
+    declare $Versiyon Integer = $Tanim/Versiyon;
+    retrieve $Ayni from IK_Temel.GorevTanimi
+      where [IK_Temel.GorevTanimi_Pozisyon = $Pozisyon and Versiyon = $Versiyon and id != $Tanim]
+      first;
+    if $Ayni != empty then
+      set $Gecerli = false;
+      validation feedback $Tanim/Versiyon message 'Bu pozisyonun {1}. versiyonu zaten var.' with ({1} = toString($Versiyon));
+    end if;
+  end if;
+  return $Gecerli;
+end;
+
+-- ===================== Islemler (SUB_) =====================
+
+/**
+ * Yeni calisan (kaydedilmez): Aktif = true.
+ * @returns Yeni calisan
+ */
+create or modify microflow "IK_Temel"."SUB_Calisan_Yeni" ()
+returns IK_Temel.Calisan as $Calisan
+folder 'Islemler'
+begin
+  $Calisan = create IK_Temel.Calisan (Aktif = true);
+  return $Calisan;
+end;
+
+/**
+ * Calisani kaydeder (sicil kirpilir). Calisanin hic hareketi yoksa ise giris tarihiyle "Ise giris" hareketi yazilir.
+ * @param $Calisan Dogrulanmis calisan
+ */
+create or modify microflow "IK_Temel"."SUB_Calisan_Kaydet" (
+  $Calisan: IK_Temel.Calisan
+)
+folder 'Islemler'
+begin
+  change $Calisan (SicilNo = trim($Calisan/SicilNo)) commit refresh;
+  -- birim / pozisyon / lokasyon / yaka / aktiflik hedefli duyurularin kitlesini degistirebilir.
+  call microflow Icerik.SUB_Duyuru_HedefliYenile();
+  retrieve $Ilk from IK_Temel.CalisanHareketi where [IK_Temel.CalisanHareketi_Calisan = $Calisan] first;
+  if $Ilk = empty then
+    $IseGiris = create IK_Temel.CalisanHareketi (
+      HareketTuru = IK_Temel.HareketTuru.IseGiris,
+      Tarih = $Calisan/IseGirisTarihi,
+      Aciklama = 'İşe giriş',
+      IK_Temel.CalisanHareketi_Calisan = $Calisan
+    ) commit refresh;
+  end if;
+end;
+
+/**
+ * Calisana bagli yeni hareket (kaydedilmez), tarih bugun.
+ * @param $Calisan Calisan
+ * @returns Yeni hareket
+ */
+create or modify microflow "IK_Temel"."SUB_Hareket_Yeni" (
+  $Calisan: IK_Temel.Calisan
+)
+returns IK_Temel.CalisanHareketi as $Hareket
+folder 'Islemler'
+begin
+  declare $Bugun DateTime = parseDateTimeUTC(formatDateTime([%CurrentDateTime%], 'yyyy-MM-dd'), 'yyyy-MM-dd');
+  $Hareket = create IK_Temel.CalisanHareketi (Tarih = $Bugun, IK_Temel.CalisanHareketi_Calisan = $Calisan);
+  return $Hareket;
+end;
+
+/**
+ * Hareketi kaydeder; Cikis hareketi calisani pasif yapar.
+ * @param $Hareket Dogrulanmis hareket
+ */
+create or modify microflow "IK_Temel"."SUB_Hareket_Kaydet" (
+  $Hareket: IK_Temel.CalisanHareketi
+)
+folder 'Islemler'
+begin
+  commit $Hareket refresh;
+  if $Hareket/HareketTuru = IK_Temel.HareketTuru.Cikis then
+    retrieve $Calisan from $Hareket/IK_Temel.CalisanHareketi_Calisan;
+    change $Calisan (Aktif = false) commit refresh;
+    -- pasif calisan hedefli duyurularin kitlesinden cikar.
+    call microflow Icerik.SUB_Duyuru_HedefliYenile();
+  end if;
+end;
+
+/**
+ * Hareketi siler.
+ * @param $Hareket Hareket
+ */
+create or modify microflow "IK_Temel"."SUB_Hareket_Sil" (
+  $Hareket: IK_Temel.CalisanHareketi
+)
+folder 'Islemler'
+begin
+  delete $Hareket refresh;
+end;
+
+/**
+ * Yeni gorev tanimi (kaydedilmez): Versiyon 1, gecerlilik bugun.
+ * @returns Yeni gorev tanimi
+ */
+create or modify microflow "IK_Temel"."SUB_GorevTanimi_Yeni" ()
+returns IK_Temel.GorevTanimi as $Tanim
+folder 'Islemler'
+begin
+  declare $Bugun DateTime = parseDateTimeUTC(formatDateTime([%CurrentDateTime%], 'yyyy-MM-dd'), 'yyyy-MM-dd');
+  $Tanim = create IK_Temel.GorevTanimi (Versiyon = 1, GecerlilikTarihi = $Bugun);
+  return $Tanim;
+end;
+
+/**
+ * Gorev taniminin yeni versiyonu (kaydedilmez): metinler kopyalanir, Versiyon = pozisyonun en yuksek versiyonu + 1,
+ * gecerlilik bugun.
+ * @param $Kaynak Kopyalanacak tanim
+ * @returns Yeni versiyon
+ */
+create or modify microflow "IK_Temel"."SUB_GorevTanimi_YeniVersiyon" (
+  $Kaynak: IK_Temel.GorevTanimi
+)
+returns IK_Temel.GorevTanimi as $Yeni
+folder 'Islemler'
+begin
+  retrieve $Pozisyon from $Kaynak/IK_Temel.GorevTanimi_Pozisyon;
+  retrieve $EnYeni from IK_Temel.GorevTanimi
+    where [IK_Temel.GorevTanimi_Pozisyon = $Pozisyon]
+    sort by Versiyon desc
+    first;
+  declare $Versiyon Integer = $Kaynak/Versiyon + 1;
+  if $EnYeni != empty and $EnYeni/Versiyon >= $Versiyon then
+    set $Versiyon = $EnYeni/Versiyon + 1;
+  end if;
+  declare $Bugun DateTime = parseDateTimeUTC(formatDateTime([%CurrentDateTime%], 'yyyy-MM-dd'), 'yyyy-MM-dd');
+  $Yeni = create IK_Temel.GorevTanimi (
+    Amac = $Kaynak/Amac,
+    Sorumluluklar = $Kaynak/Sorumluluklar,
+    Yetkinlikler = $Kaynak/Yetkinlikler,
+    Versiyon = $Versiyon,
+    GecerlilikTarihi = $Bugun,
+    IK_Temel.GorevTanimi_Pozisyon = $Pozisyon
+  );
+  return $Yeni;
+end;
+
+/**
+ * Gorev tanimini kaydeder.
+ * @param $Tanim Dogrulanmis tanim
+ */
+create or modify microflow "IK_Temel"."SUB_GorevTanimi_Kaydet" (
+  $Tanim: IK_Temel.GorevTanimi
+)
+folder 'Islemler'
+begin
+  commit $Tanim refresh;
+end;
+
+-- ===================== Sayfa butonlari (ACT_) ve sayfalar: hareket =====================
+
+/**
+ * Hareketi kaydet (CalisanHareketi_Ekle popup): yalnizca IK.
+ * @param $Hareket Hareket
+ */
+create or modify microflow "IK_Temel"."ACT_Hareket_Kaydet" (
+  $Hareket: IK_Temel.CalisanHareketi
+)
+folder 'Islemler'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($IKMi) then
+    show message 'Bu işlem için İK yetkisi gerekir.' type Error;
+    return;
+  end if;
+  $Gecerli = call microflow IK_Temel.VAL_Hareket_Kaydet(Hareket = $Hareket);
+  if not($Gecerli) then
+    return;
+  end if;
+  call microflow IK_Temel.SUB_Hareket_Kaydet(Hareket = $Hareket);
+  close page;
+  if $Hareket/HareketTuru = IK_Temel.HareketTuru.Cikis then
+    show message 'Çıkış hareketi kaydedildi; çalışan pasif yapıldı.' type Information;
+  end if;
+end;
+
+/** Calisan hareketi ekle / duzenle (IK, popup). */
+create or modify page "IK_Temel"."CalisanHareketi_Ekle" folder 'Sayfa/IK' (
+  Title: 'Çalışan hareketi',
+  Layout: Atlas_Core.PopupLayout,
+  PopupResizable: true,
+  PopupCloseAction: btnHareketVazgec,
+  Params: ( $CalisanHareketi: IK_Temel.CalisanHareketi )
+) {
+  layoutgrid lgHareket {
+    row {
+      column (DesktopWidth: AutoFill) {
+        dataview dvHareket (DataSource: $CalisanHareketi) {
+          combobox cbHareketTuru (Label: 'Hareket türü', Attribute: HareketTuru)
+          datepicker dpHareketTarih (Label: 'Tarih', Attribute: Tarih)
+          textbox tbHareketEski (Label: 'Önceki değer', Attribute: EskiDeger)
+          textbox tbHareketYeni (Label: 'Yeni değer', Attribute: YeniDeger)
+          textarea taHareketAciklama (Label: 'Açıklama', Attribute: Aciklama, NumberOfLines: 3)
+          dynamictext txtHareketNot (Content: 'Çıkış hareketi kaydedilince çalışan pasif yapılır.', Class: 'text-muted')
+          footer {
+            actionbutton btnHareketKaydet (
+              Caption: 'Kaydet',
+              Action: call microflow IK_Temel.ACT_Hareket_Kaydet(Hareket = $CalisanHareketi),
+              ButtonStyle: Primary
+            )
+            actionbutton btnHareketVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
+          }
+        }
+      }
+    }
+  }
+};
+
+/**
+ * Calisan veritabaninda kayitli mi (yeni, kaydedilmemis nesne degil mi)?
+ * @param $Calisan Calisan
+ * @returns true ise kayitli
+ */
+create or modify microflow "IK_Temel"."SUB_Calisan_KayitliMi" (
+  $Calisan: IK_Temel.Calisan
+)
+returns Boolean as $Kayitli
+folder 'Islemler'
+begin
+  retrieve $Bulunan from IK_Temel.Calisan where [id = $Calisan] first;
+  declare $Kayitli Boolean = $Bulunan != empty;
+  return $Kayitli;
+end;
+
+/**
+ * Hareket ekle: calisan kaydedilmis olmali; yeni hareket popup'ini acar.
+ * @param $Calisan Calisan
+ */
+create or modify microflow "IK_Temel"."ACT_Hareket_Yeni" (
+  $Calisan: IK_Temel.Calisan
+)
+folder 'Islemler'
+begin
+  $Kayitli = call microflow IK_Temel.SUB_Calisan_KayitliMi(Calisan = $Calisan);
+  if not($Kayitli) then
+    show message 'Hareket eklemeden önce çalışanı kaydediniz.' type Warning;
+    return;
+  end if;
+  $Hareket = call microflow IK_Temel.SUB_Hareket_Yeni(Calisan = $Calisan);
+  show page IK_Temel.CalisanHareketi_Ekle (CalisanHareketi = $Hareket);
+end;
+
+/**
+ * Hareket sil (IK, onayli). Cikis hareketi silinse de calisan otomatik aktif yapilmaz.
+ * @param $Hareket Hareket
+ */
+create or modify microflow "IK_Temel"."ACT_Hareket_Sil" (
+  $Hareket: IK_Temel.CalisanHareketi
+)
+folder 'Islemler'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($IKMi) then
+    show message 'Bu işlem için İK yetkisi gerekir.' type Error;
+    return;
+  end if;
+  call microflow IK_Temel.SUB_Hareket_Sil(Hareket = $Hareket);
+end;
+
+-- ===================== Calisan =====================
+
+/**
+ * Calisani kaydet (Calisan_Duzenle): yalnizca IK; VAL_Calisan_Kaydet.
+ * @param $Calisan Calisan
+ */
+create or modify microflow "IK_Temel"."ACT_Calisan_Kaydet" (
+  $Calisan: IK_Temel.Calisan
+)
+folder 'Islemler'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($IKMi) then
+    show message 'Bu işlem için İK yetkisi gerekir.' type Error;
+    return;
+  end if;
+  $Gecerli = call microflow IK_Temel.VAL_Calisan_Kaydet(Calisan = $Calisan);
+  if not($Gecerli) then
+    return;
+  end if;
+  call microflow IK_Temel.SUB_Calisan_Kaydet(Calisan = $Calisan);
+  show message 'Çalışan kaydedildi.' type Information;
+end;
+
+/** Calisan ekle / duzenle (IK): temel, is ve kisisel bilgiler + hareketler. */
+create or modify page "IK_Temel"."Calisan_Duzenle" folder 'Sayfa/IK' (
+  Title: 'Çalışan',
+  Layout: Atlas_Core.Atlas_Default,
+  Params: ( $Calisan: IK_Temel.Calisan )
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnCalisanDuzenleBaslik (Class: 'pageheader') {
+          dynamictext txtCalisanDuzenleBaslik (Content: 'Çalışan', RenderMode: H2, Class: 'pageheader-title')
+        }
+        dataview dvCalisanDuzenle (DataSource: $Calisan) {
+          layoutgrid lgCalisanDuzenle {
+            row {
+              column (DesktopWidth: 6, TabletWidth: 6, PhoneWidth: 12) {
+                container ctnDuzenleTemel (Class: 'card') {
+                  dynamictext txtDuzenleTemelBaslik (Content: 'Temel ve iş bilgileri', RenderMode: H4)
+                  textbox tbDuzenleSicil (Label: 'Sicil no', Attribute: SicilNo)
+                  textbox tbDuzenleAd (Label: 'Ad', Attribute: Ad)
+                  textbox tbDuzenleSoyad (Label: 'Soyad', Attribute: Soyad)
+                  combobox cbDuzenleBirim (Label: 'Birim', Association: Calisan_Birim, DataSource: database IK_Temel.Birim, CaptionAttribute: Ad)
+                  combobox cbDuzenlePozisyon (Label: 'Pozisyon', Association: Calisan_Pozisyon, DataSource: database IK_Temel.Pozisyon, CaptionAttribute: Ad)
+                  combobox cbDuzenleYonetici (
+                    Label: 'Yönetici',
+                    Association: Calisan_Yonetici,
+                    DataSource: database IK_Temel.Calisan where [Aktif = true],
+                    optionsSourceAssociationCaptionType: expression,
+                    optionsSourceAssociationCaptionExpression: '$currentObject/Ad + '' '' + $currentObject/Soyad + '' ('' + $currentObject/SicilNo + '')'''
+                  )
+                  datepicker dpDuzenleIseGiris (Label: 'İşe giriş', Attribute: IseGirisTarihi)
+                  radiobuttons rbDuzenleYaka (Label: 'Yaka', Attribute: YakaTipi)
+                  radiobuttons rbDuzenleLokasyon (Label: 'Lokasyon', Attribute: Lokasyon)
+                  checkbox chkDuzenleAktif (Label: 'Aktif', Attribute: Aktif)
+                }
+              }
+              column (DesktopWidth: 6, TabletWidth: 6, PhoneWidth: 12) {
+                container ctnDuzenleKisisel (Class: 'card') {
+                  dynamictext txtDuzenleKisiselBaslik (Content: 'Kişisel ve iletişim bilgileri', RenderMode: H4)
+                  datepicker dpDuzenleDogum (Label: 'Doğum tarihi', Attribute: DogumTarihi)
+                  textbox tbDuzenleEposta (Label: 'E-posta', Attribute: Eposta)
+                  textbox tbDuzenleTelefon (Label: 'Telefon', Attribute: Telefon)
+                  textarea taDuzenleAdres (Label: 'Adres', Attribute: Adres, NumberOfLines: 2)
+                  textbox tbDuzenleIBAN (Label: 'IBAN', Attribute: IBAN)
+                  textbox tbDuzenleAcilKisi (Label: 'Acil durum kişisi', Attribute: AcilDurumKisisi)
+                  textbox tbDuzenleAcilTelefon (Label: 'Acil durum telefonu', Attribute: AcilDurumTelefon)
+                }
+              }
+            }
+          }
+          container ctnDuzenleButonlar (DesignProperties: ('Spacing': ('margin-top': 'M'))) {
+            actionbutton btnCalisanKaydet (
+              Caption: 'Kaydet',
+              Action: call microflow IK_Temel.ACT_Calisan_Kaydet(Calisan = $Calisan),
+              ButtonStyle: Primary
+            )
+            actionbutton btnCalisanHareketYeni (
+              Caption: 'Hareket ekle',
+              Action: call microflow IK_Temel.ACT_Hareket_Yeni(Calisan = $Calisan),
+              Icon: 'Atlas_Core.Atlas_Filled.add',
+              DesignProperties: ('Spacing': ('margin-left': 'S'))
+            )
+          }
+        }
+        container ctnDuzenleHareketler (DesignProperties: ('Spacing': ('margin-top': 'M'))) {
+          dynamictext txtDuzenleHareketBaslik (Content: 'Çalışan hareketleri', RenderMode: H4)
+          datagrid dgDuzenleHareketler (
+            Pagination: loadMore,
+            LoadMoreButtonCaption: 'Daha fazla göster',
+            DataSource: database from IK_Temel.CalisanHareketi where [IK_Temel.CalisanHareketi_Calisan = $Calisan] sort by Tarih desc,
+            onClick: show page IK_Temel.CalisanHareketi_Ekle(CalisanHareketi = $currentObject)
+          ) {
+            column (Caption: 'Tarih', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = Tarih format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+            column (Attribute: HareketTuru, Caption: 'Hareket')
+            column (Attribute: EskiDeger, Caption: 'Önceki')
+            column (Attribute: YeniDeger, Caption: 'Yeni')
+            column (Attribute: Aciklama, Caption: 'Açıklama')
+            column (Attribute: Aciklama, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+              linkbutton lbHareketSil (
+                Action: call microflow IK_Temel.ACT_Hareket_Sil(Hareket = $currentObject) with (
+                  Confirmation: 'Bu hareketi silmek istiyor musunuz?', ProceedCaption: 'Sil', CancelCaption: 'Vazgeç'),
+                Icon: 'Atlas_Core.Atlas_Filled.trash-can'
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Yeni calisan: SUB_Calisan_Yeni + Calisan_Duzenle. */
+create or modify microflow "IK_Temel"."ACT_Calisan_Yeni" ()
+folder 'Islemler'
+begin
+  $Calisan = call microflow IK_Temel.SUB_Calisan_Yeni();
+  show page IK_Temel.Calisan_Duzenle (Calisan = $Calisan);
+end;
+
+/** Tum calisanlar (IK). */
+create or modify page "IK_Temel"."Calisan_Overview" folder 'Sayfa/IK' (
+  Title: 'Çalışanlar',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'calisanlar'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnCalisanlarBaslik (Class: 'pageheader') {
+          dynamictext txtCalisanlarBaslik (Content: 'Çalışanlar', RenderMode: H2, Class: 'pageheader-title')
+        }
+        datagrid dgCalisanlar (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from IK_Temel.Calisan sort by SicilNo asc,
+          onClick: show page IK_Temel.Calisan_Duzenle(Calisan = $currentObject)
+        ) {
+          controlbar {
+            actionbutton btnCalisanYeni (
+              Caption: 'Yeni çalışan',
+              Action: call microflow IK_Temel.ACT_Calisan_Yeni,
+              ButtonStyle: Primary,
+              Icon: 'Atlas_Core.Atlas_Filled.add',
+              DesignProperties: ('Spacing': ('margin-bottom': 'S'))
+            )
+          }
+          column (Attribute: SicilNo, Caption: 'Sicil') {
+            textfilter tfCalisanlarSicil
+          }
+          column (Attribute: Ad, Caption: 'Ad') {
+            textfilter tfCalisanlarAd
+          }
+          column (Attribute: Soyad, Caption: 'Soyad') {
+            textfilter tfCalisanlarSoyad
+          }
+          column (Attribute: Calisan_Birim/Ad, Caption: 'Birim') {
+            textfilter tfCalisanlarBirim
+          }
+          column (Attribute: Calisan_Pozisyon/Ad, Caption: 'Pozisyon') {
+            textfilter tfCalisanlarPozisyon
+          }
+          column (Attribute: Lokasyon, Caption: 'Lokasyon') {
+            dropdownfilter ddfCalisanlarLokasyon
+          }
+          column (Attribute: Aktif, Caption: 'Aktif') {
+            dropdownfilter ddfCalisanlarAktif
+          }
+          column (Attribute: SicilNo, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+            linkbutton lbCalisanDuzenle (Action: show page IK_Temel.Calisan_Duzenle(Calisan = $currentObject), Icon: 'Atlas_Core.Atlas_Filled.pencil')
+          }
+        }
+      }
+    }
+  }
+};
+
+-- ===================== Gorev tanimi =====================
+
+/**
+ * Gorev tanimini kaydet (GorevTanimi_Duzenle): yalnizca IK.
+ * @param $Tanim Gorev tanimi
+ */
+create or modify microflow "IK_Temel"."ACT_GorevTanimi_Kaydet" (
+  $Tanim: IK_Temel.GorevTanimi
+)
+folder 'Islemler'
+begin
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if not($IKMi) then
+    show message 'Bu işlem için İK yetkisi gerekir.' type Error;
+    return;
+  end if;
+  $Gecerli = call microflow IK_Temel.VAL_GorevTanimi_Kaydet(Tanim = $Tanim);
+  if not($Gecerli) then
+    return;
+  end if;
+  call microflow IK_Temel.SUB_GorevTanimi_Kaydet(Tanim = $Tanim);
+  close page;
+  show message 'Görev tanımı kaydedildi.' type Information;
+end;
+
+/** Gorev tanimi ekle / duzenle (IK). */
+create or modify page "IK_Temel"."GorevTanimi_Duzenle" folder 'Sayfa/IK' (
+  Title: 'Görev tanımı',
+  Layout: Atlas_Core.Atlas_Default,
+  Params: ( $GorevTanimi: IK_Temel.GorevTanimi )
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 8, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnGorevDuzenleBaslik (Class: 'pageheader') {
+          dynamictext txtGorevDuzenleBaslik (Content: 'Görev tanımı', RenderMode: H2, Class: 'pageheader-title')
+        }
+        dataview dvGorevDuzenle (DataSource: $GorevTanimi) {
+          combobox cbGorevPozisyon (Label: 'Pozisyon', Association: GorevTanimi_Pozisyon, DataSource: database IK_Temel.Pozisyon, CaptionAttribute: Ad)
+          textbox tbGorevVersiyon (Label: 'Versiyon', Attribute: Versiyon)
+          datepicker dpGorevGecerlilik (Label: 'Geçerlilik tarihi', Attribute: GecerlilikTarihi)
+          textarea taGorevAmac (Label: 'Amaç', Attribute: Amac, NumberOfLines: 3)
+          textarea taGorevSorumluluk (Label: 'Sorumluluklar', Attribute: Sorumluluklar, NumberOfLines: 6)
+          textarea taGorevYetkinlik (Label: 'Yetkinlikler', Attribute: Yetkinlikler, NumberOfLines: 4)
+          footer {
+            actionbutton btnGorevKaydet (
+              Caption: 'Kaydet',
+              Action: call microflow IK_Temel.ACT_GorevTanimi_Kaydet(Tanim = $GorevTanimi),
+              ButtonStyle: Primary
+            )
+            actionbutton btnGorevVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
+          }
+        }
+      }
+    }
+  }
+};
+
+/** Yeni gorev tanimi: SUB_GorevTanimi_Yeni + GorevTanimi_Duzenle. */
+create or modify microflow "IK_Temel"."ACT_GorevTanimi_Yeni" ()
+folder 'Islemler'
+begin
+  $Tanim = call microflow IK_Temel.SUB_GorevTanimi_Yeni();
+  show page IK_Temel.GorevTanimi_Duzenle (GorevTanimi = $Tanim);
+end;
+
+/**
+ * Yeni versiyon: tanimi kopyalar (Versiyon + 1, gecerlilik bugun) ve duzenleme sayfasini acar.
+ * @param $Tanim Kaynak tanim
+ */
+create or modify microflow "IK_Temel"."ACT_GorevTanimi_YeniVersiyon" (
+  $Tanim: IK_Temel.GorevTanimi
+)
+folder 'Islemler'
+begin
+  $Yeni = call microflow IK_Temel.SUB_GorevTanimi_YeniVersiyon(Kaynak = $Tanim);
+  show page IK_Temel.GorevTanimi_Duzenle (GorevTanimi = $Yeni);
+end;
+
+/** Gorev tanimlari (IK): pozisyon bazinda tum versiyonlar. */
+create or modify page "IK_Temel"."GorevTanimi_Overview" folder 'Sayfa/IK' (
+  Title: 'Görev tanımları',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'gorev-tanimlari'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        container ctnGorevlerBaslik (Class: 'pageheader') {
+          dynamictext txtGorevlerBaslik (Content: 'Görev tanımları', RenderMode: H2, Class: 'pageheader-title')
+          dynamictext txtGorevlerAlt (Content: 'Çalışanlar, pozisyonlarının geçerlilik tarihi gelmiş en yüksek versiyonunu görür.', Class: 'text-muted')
+        }
+        datagrid dgGorevler (
+          Pagination: loadMore,
+          LoadMoreButtonCaption: 'Daha fazla göster',
+          DataSource: database from IK_Temel.GorevTanimi sort by Versiyon desc,
+          onClick: show page IK_Temel.GorevTanimi_Duzenle(GorevTanimi = $currentObject)
+        ) {
+          controlbar {
+            actionbutton btnGorevYeni (
+              Caption: 'Yeni görev tanımı',
+              Action: call microflow IK_Temel.ACT_GorevTanimi_Yeni,
+              ButtonStyle: Primary,
+              Icon: 'Atlas_Core.Atlas_Filled.add',
+              DesignProperties: ('Spacing': ('margin-bottom': 'S'))
+            )
+          }
+          column (Attribute: GorevTanimi_Pozisyon/Ad, Caption: 'Pozisyon') {
+            textfilter tfGorevPozisyon
+          }
+          column (Attribute: Versiyon, Caption: 'Versiyon')
+          column (Attribute: GecerlilikTarihi, Caption: 'Geçerlilik', ShowContentAs: dynamicText, Content: '{1}', ContentParams: ({1} = GecerlilikTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy')))
+          column (Attribute: Amac, Caption: 'Amaç')
+          column (Attribute: Amac, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
+            linkbutton lbGorevYeniVersiyon (Caption: 'Yeni versiyon', Action: call microflow IK_Temel.ACT_GorevTanimi_YeniVersiyon(Tanim = $currentObject))
+            linkbutton lbGorevDuzenle (
+              Action: show page IK_Temel.GorevTanimi_Duzenle(GorevTanimi = $currentObject),
+              Icon: 'Atlas_Core.Atlas_Filled.pencil',
+              DesignProperties: ('Spacing': ('margin-left': 'M'))
+            )
+          }
+        }
+      }
+    }
+  }
+};
+
+-- ===================== Erisimler =====================
+grant execute on microflow IK_Temel.ACT_Calisan_Yeni to IK_Temel.IKUzmani;
+grant execute on microflow IK_Temel.ACT_Calisan_Kaydet to IK_Temel.IKUzmani;
+grant execute on microflow IK_Temel.ACT_Hareket_Yeni to IK_Temel.IKUzmani;
+grant execute on microflow IK_Temel.ACT_Hareket_Kaydet to IK_Temel.IKUzmani;
+grant execute on microflow IK_Temel.ACT_Hareket_Sil to IK_Temel.IKUzmani;
+grant execute on microflow IK_Temel.ACT_GorevTanimi_Yeni to IK_Temel.IKUzmani;
+grant execute on microflow IK_Temel.ACT_GorevTanimi_YeniVersiyon to IK_Temel.IKUzmani;
+grant execute on microflow IK_Temel.ACT_GorevTanimi_Kaydet to IK_Temel.IKUzmani;
+
+grant view on page IK_Temel.Calisan_Overview to IK_Temel.IKUzmani;
+grant view on page IK_Temel.Calisan_Duzenle to IK_Temel.IKUzmani;
+grant view on page IK_Temel.CalisanHareketi_Ekle to IK_Temel.IKUzmani;
+grant view on page IK_Temel.GorevTanimi_Overview to IK_Temel.IKUzmani;
+grant view on page IK_Temel.GorevTanimi_Duzenle to IK_Temel.IKUzmani;

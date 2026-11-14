@@ -1,0 +1,8 @@
+mdl 1;
+-- IKPortal modulleri
+create module "IK_Temel";
+create module "Izin";
+create module "Bordro";
+create module "Belge";
+create module "Icerik";
+create module "Ortak";

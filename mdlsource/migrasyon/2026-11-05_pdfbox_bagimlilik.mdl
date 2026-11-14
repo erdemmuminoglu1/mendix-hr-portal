@@ -1,0 +1,10 @@
+mdl 1;
+-- Apache PDFBox bagimliligini Ortak modulune bir kez ekler (yeni bir kopyada 20_pdf_belgeler.mdl'den once).
+-- Zaten varsa "already exists" hatasi verir; o durumda calistirmaya gerek yoktur.
+alter module "Ortak"
+  add jar dependency (
+    group    = 'org.apache.pdfbox',
+    artifact = 'pdfbox',
+    version  = '3.0.3',
+    included = true,
+  );

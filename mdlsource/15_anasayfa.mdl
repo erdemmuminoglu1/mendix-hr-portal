@@ -1,0 +1,251 @@
+mdl 1;
+-- Calisan / yonetici / IK ana sayfasi (Icerik modulu; tum calisan rollerinde Icerik.Calisan var).
+-- Admin user role'unun ana sayfasi degismez (MyFirstModule.Home_Web). Sayilar oturumdaki kullaniciya gore microflow'da
+-- hesaplanir (retrieve + count; Mendix bunu veritabaninda COUNT sorgusuna cevirir, nesne yuklemez).
+
+/** Ana sayfadaki "bekleyen islerim" sayilari (kalici degil). */
+create or modify non-persistent entity "Icerik"."AnaSayfaOzeti" (
+  "OkunmamisZorunlu": Integer default 0,
+  /** Faz 2 P2: okunmamis zorunlu duyurulardan son okuma tarihi gecmis olanlar */
+  "GecikenZorunlu": Integer default 0,
+  "BekleyenIzin": Integer default 0,
+  "HazirBelge": Integer default 0,
+  "BekleyenBilgi": Integer default 0,
+  "EkipOnay": Integer default 0,
+  "IKIzinOnay": Integer default 0,
+  "IKBelge": Integer default 0,
+  "IKBilgi": Integer default 0,
+  "YoneticiMi": Boolean default false,
+  "IKMi": Boolean default false
+);
+
+grant read * on entity "Icerik"."AnaSayfaOzeti" to "Icerik"."Calisan";
+
+/**
+ * Ana sayfa ozeti, kisisel sayilar: okunmamis zorunlu duyuru, onay bekleyen izin talebim, hazir belgem,
+ * bekleyen bilgi degisikligim.
+ * @param $Ozet Ozet
+ * @param $Ben Oturumdaki calisan
+ */
+create or modify microflow "Icerik"."SUB_AnaSayfa_Kisisel" (
+  $Ozet: Icerik.AnaSayfaOzeti,
+  $Ben: IK_Temel.Calisan
+)
+folder 'Sayfa'
+begin
+  declare $Simdi DateTime = [%CurrentDateTime%];
+  -- gorunurluk 03'teki kuralla ayni (hedefsiz ya da hedef kitlede); okundu = guncel surumun gecerli kaydi.
+  retrieve $Zorunlu from Icerik.Duyuru
+    where [ZorunluOkuma = true and YayinTarihi <= $Simdi and (BitisTarihi = empty or BitisTarihi > $Simdi)
+      and (Hedefli = false() or Icerik.Duyuru_Hedef = $Ben)
+      and not(Icerik.OkumaKaydi_Duyuru/Icerik.OkumaKaydi[Gecerli = true()]/Icerik.OkumaKaydi_Calisan = $Ben)];
+  $ZorunluSayisi = count $Zorunlu;
+  $Gecikenler = filter $Zorunlu where $currentObject/SonOkumaTarihi != empty and $currentObject/SonOkumaTarihi < $Simdi;
+  $GecikenSayisi = count $Gecikenler;
+  retrieve $Izinler from Izin.IzinTalebi
+    where [Izin.IzinTalebi_Calisan = $Ben and (Durum = 'Bekliyor' or Durum = 'YoneticiOnayladi')];
+  $IzinSayisi = count $Izinler;
+  retrieve $Belgeler from Belge.BelgeTalebi
+    where [Belge.BelgeTalebi_Calisan = $Ben and Durum = 'Hazirlandi'];
+  $BelgeSayisi = count $Belgeler;
+  retrieve $Bilgiler from Belge.BilgiDegisiklikTalebi
+    where [Belge.BilgiDegisiklikTalebi_Calisan = $Ben and Durum = 'Bekliyor' and TalepTarihi != empty];
+  $BilgiSayisi = count $Bilgiler;
+  change $Ozet (OkunmamisZorunlu = $ZorunluSayisi, GecikenZorunlu = $GecikenSayisi, BekleyenIzin = $IzinSayisi, HazirBelge = $BelgeSayisi, BekleyenBilgi = $BilgiSayisi);
+end;
+
+/**
+ * Ana sayfa ozeti, IK sayilari: IK onayi bekleyen izin, bekleyen belge talebi, bekleyen bilgi degisikligi.
+ * @param $Ozet Ozet
+ */
+create or modify microflow "Icerik"."SUB_AnaSayfa_IK" (
+  $Ozet: Icerik.AnaSayfaOzeti
+)
+folder 'Sayfa'
+begin
+  retrieve $IKIzin from Izin.IzinTalebi where [Durum = 'YoneticiOnayladi'];
+  $IKIzinSayisi = count $IKIzin;
+  retrieve $IKBelge from Belge.BelgeTalebi where [Durum = 'Bekliyor'];
+  $IKBelgeSayisi = count $IKBelge;
+  retrieve $IKBilgi from Belge.BilgiDegisiklikTalebi where [Durum = 'Bekliyor' and TalepTarihi != empty];
+  $IKBilgiSayisi = count $IKBilgi;
+  change $Ozet (IKIzinOnay = $IKIzinSayisi, IKBelge = $IKBelgeSayisi, IKBilgi = $IKBilgiSayisi, IKMi = true);
+end;
+
+/**
+ * Oturumdaki kullanicinin ana sayfa ozeti. YoneticiMi: ekibi var; IKMi: IK user role'u (yalnizca o zaman IK sayilari).
+ * Sayfa bolumleri bu bayraklarla gorunur (Icerik sayfasinda baska modulun rolleriyle gorunurluk mxbuild CE0149).
+ * @returns Ozet
+ */
+create or modify microflow "Icerik"."DS_AnaSayfa_Ozet" ()
+returns Icerik.AnaSayfaOzeti as $Ozet
+folder 'Sayfa'
+begin
+  $Ozet = create Icerik.AnaSayfaOzeti ();
+  $Ben = call microflow Ortak.SUB_OturumCalisani();
+  if $Ben = empty then
+    return $Ozet;
+  end if;
+  call microflow Icerik.SUB_AnaSayfa_Kisisel(Ozet = $Ozet, Ben = $Ben);
+  retrieve $Ekip from Izin.IzinTalebi
+    where [Durum = 'Bekliyor' and Izin.IzinTalebi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Yonetici = $Ben];
+  $EkipSayisi = count $Ekip;
+  retrieve $EkiptenBiri from IK_Temel.Calisan where [IK_Temel.Calisan_Yonetici = $Ben] first;
+  change $Ozet (EkipOnay = $EkipSayisi, YoneticiMi = $EkiptenBiri != empty);
+  $IKMi = call microflow Ortak.SUB_IKMi();
+  if $IKMi then
+    call microflow Icerik.SUB_AnaSayfa_IK(Ozet = $Ozet);
+  end if;
+  return $Ozet;
+end;
+
+/** Ana sayfa: hos geldin, bekleyen islerim, hizli islemler, son duyurular. */
+create or modify page "Icerik"."Anasayfa" folder 'Sayfa' (
+  Title: 'Ana sayfa',
+  Layout: Atlas_Core.Atlas_Default,
+  Url: 'anasayfa'
+) {
+  layoutgrid lgSayfa {
+    row {
+      column (DesktopWidth: 12, TabletWidth: 12, PhoneWidth: 12) {
+        dataview dvHosgeldin (DataSource: microflow IK_Temel.DS_Profilim, Editable: Never) {
+          container ctnHosgeldin (Class: 'pageheader') {
+            dynamictext txtHosgeldin (Content: 'Hoş geldiniz, {1}', ContentParams: ({1} = Ad), RenderMode: H2, Class: 'pageheader-title')
+            dynamictext txtHosgeldinAlt (Content: 'Karaçam Endüstri İK Portalı', Class: 'text-muted')
+          }
+        }
+        dataview dvOzet (DataSource: microflow Icerik.DS_AnaSayfa_Ozet) {
+          dynamictext txtBekleyenBaslik (Content: 'Bekleyen işlerim', RenderMode: H4)
+          layoutgrid lgBekleyen {
+            row {
+              column (DesktopWidth: 3, TabletWidth: 6, PhoneWidth: 6) {
+                container ctnKartDuyuru (Class: 'card', OnClick: show page Icerik.Duyurular, DesignProperties: ('Spacing': ('margin-bottom': 'M'))) {
+                  dynamictext txtKartDuyuruBaslik (Content: 'Okumanız gereken duyuru', Class: 'text-muted')
+                  dynamictext txtKartDuyuru (
+                    Content: '{1}',
+                    ContentParams: ({1} = toString($currentObject/OkunmamisZorunlu)),
+                    RenderMode: H3,
+                    DynamicClasses: if $currentObject/GecikenZorunlu > 0 then 'text-danger' else if $currentObject/OkunmamisZorunlu > 0 then 'text-warning' else ''
+                  )
+                  dynamictext txtKartDuyuruGeciken (
+                    Content: '{1} tanesinin son okuma tarihi geçti',
+                    ContentParams: ({1} = toString($currentObject/GecikenZorunlu)),
+                    Class: 'text-danger',
+                    Visible: $currentObject/GecikenZorunlu > 0
+                  )
+                }
+              }
+              column (DesktopWidth: 3, TabletWidth: 6, PhoneWidth: 6) {
+                container ctnKartIzin (Class: 'card', OnClick: show page Izin.Izinlerim, DesignProperties: ('Spacing': ('margin-bottom': 'M'))) {
+                  dynamictext txtKartIzinBaslik (Content: 'Onay bekleyen izin talebim', Class: 'text-muted')
+                  dynamictext txtKartIzin (Content: '{1}', ContentParams: ({1} = toString($currentObject/BekleyenIzin)), RenderMode: H3)
+                }
+              }
+              column (DesktopWidth: 3, TabletWidth: 6, PhoneWidth: 6) {
+                container ctnKartBelge (Class: 'card', OnClick: show page Belge.Belgelerim, DesignProperties: ('Spacing': ('margin-bottom': 'M'))) {
+                  dynamictext txtKartBelgeBaslik (Content: 'İndirilmeye hazır belge', Class: 'text-muted')
+                  dynamictext txtKartBelge (
+                    Content: '{1}',
+                    ContentParams: ({1} = toString($currentObject/HazirBelge)),
+                    RenderMode: H3,
+                    DynamicClasses: if $currentObject/HazirBelge > 0 then 'text-success' else ''
+                  )
+                }
+              }
+              column (DesktopWidth: 3, TabletWidth: 6, PhoneWidth: 6) {
+                container ctnKartBilgi (Class: 'card', OnClick: show page IK_Temel.Profilim, DesignProperties: ('Spacing': ('margin-bottom': 'M'))) {
+                  dynamictext txtKartBilgiBaslik (Content: 'Bekleyen bilgi değişikliğim', Class: 'text-muted')
+                  dynamictext txtKartBilgi (Content: '{1}', ContentParams: ({1} = toString($currentObject/BekleyenBilgi)), RenderMode: H3)
+                }
+              }
+            }
+          }
+          container ctnYoneticiIsleri (Visible: $currentObject/YoneticiMi) {
+            dynamictext txtYoneticiIsleriBaslik (Content: 'Yönetici', RenderMode: H4)
+            layoutgrid lgYoneticiIsleri {
+              row {
+                column (DesktopWidth: 3, TabletWidth: 6, PhoneWidth: 6) {
+                  container ctnKartEkip (Class: 'card', OnClick: show page Izin.Izin_OnayBekleyenler, DesignProperties: ('Spacing': ('margin-bottom': 'M'))) {
+                    dynamictext txtKartEkipBaslik (Content: 'Ekibimden onay bekleyen izin', Class: 'text-muted')
+                    dynamictext txtKartEkip (
+                      Content: '{1}',
+                      ContentParams: ({1} = toString($currentObject/EkipOnay)),
+                      RenderMode: H3,
+                      DynamicClasses: if $currentObject/EkipOnay > 0 then 'text-warning' else ''
+                    )
+                  }
+                }
+              }
+            }
+          }
+          container ctnIKIsleri (Visible: $currentObject/IKMi) {
+            dynamictext txtIKIsleriBaslik (Content: 'İK', RenderMode: H4)
+            layoutgrid lgIKIsleri {
+              row {
+                column (DesktopWidth: 3, TabletWidth: 6, PhoneWidth: 6) {
+                  container ctnKartIKIzin (Class: 'card', OnClick: show page Izin.Izin_OnayBekleyenler, DesignProperties: ('Spacing': ('margin-bottom': 'M'))) {
+                    dynamictext txtKartIKIzinBaslik (Content: 'İK onayı bekleyen izin', Class: 'text-muted')
+                    dynamictext txtKartIKIzin (Content: '{1}', ContentParams: ({1} = toString($currentObject/IKIzinOnay)), RenderMode: H3)
+                  }
+                }
+                column (DesktopWidth: 3, TabletWidth: 6, PhoneWidth: 6) {
+                  container ctnKartIKBelge (Class: 'card', OnClick: show page Belge.Belge_TalepYonetimi, DesignProperties: ('Spacing': ('margin-bottom': 'M'))) {
+                    dynamictext txtKartIKBelgeBaslik (Content: 'Bekleyen belge talebi', Class: 'text-muted')
+                    dynamictext txtKartIKBelge (Content: '{1}', ContentParams: ({1} = toString($currentObject/IKBelge)), RenderMode: H3)
+                  }
+                }
+                column (DesktopWidth: 3, TabletWidth: 6, PhoneWidth: 6) {
+                  container ctnKartIKBilgi (Class: 'card', OnClick: show page Belge.BilgiDegisiklik_Yonetimi, DesignProperties: ('Spacing': ('margin-bottom': 'M'))) {
+                    dynamictext txtKartIKBilgiBaslik (Content: 'Bekleyen bilgi değişikliği', Class: 'text-muted')
+                    dynamictext txtKartIKBilgi (Content: '{1}', ContentParams: ({1} = toString($currentObject/IKBilgi)), RenderMode: H3)
+                  }
+                }
+                column (DesktopWidth: 3, TabletWidth: 6, PhoneWidth: 6) {
+                  container ctnKartIKBordro (Class: 'card', OnClick: show page Bordro.Bordro_TopluYukle, DesignProperties: ('Spacing': ('margin-bottom': 'M'))) {
+                    dynamictext txtKartIKBordroBaslik (Content: 'Bordro yükle', Class: 'text-muted')
+                    dynamictext txtKartIKBordro (Content: 'ZIP →', RenderMode: H3)
+                  }
+                }
+              }
+            }
+          }
+        }
+        container ctnHizli (DesignProperties: ('Spacing': ('margin-bottom': 'L'))) {
+          dynamictext txtHizliBaslik (Content: 'Hızlı işlemler', RenderMode: H4)
+          actionbutton btnHizliIzin (Caption: 'Yeni izin talebi', Action: call microflow Izin.ACT_Izin_Yeni, ButtonStyle: Primary, Icon: 'Atlas_Core.Atlas_Filled.add')
+          actionbutton btnHizliBelge (
+            Caption: 'Belge talep et',
+            Action: call microflow Belge.ACT_Belge_Yeni,
+            Icon: 'Atlas_Core.Atlas_Filled.add',
+            DesignProperties: ('Spacing': ('margin-left': 'S'))
+          )
+          actionbutton btnHizliBordro (
+            Caption: 'Bordrolarım',
+            Action: show page Bordro.Bordrolarim,
+            DesignProperties: ('Spacing': ('margin-left': 'S'))
+          )
+        }
+        dynamictext txtSonDuyurularBaslik (Content: 'Son duyurular', RenderMode: H4)
+        listview lvSonDuyurular (
+          DataSource: database from Icerik.Duyuru sort by YayinTarihi desc
+        ) {
+          container ctnSonDuyuruKart (
+            Class: 'card',
+            OnClick: show page Icerik.Duyuru_Detay(Duyuru = $currentObject),
+            DesignProperties: ('Spacing': ('margin-bottom': 'S'))
+          ) {
+            dynamictext txtSonDuyuruBaslik (Content: '{1}', ContentParams: ({1} = Baslik), RenderMode: H5)
+            dynamictext txtSonDuyuruAlt (
+              Content: '{1} · {2}{3}',
+              ContentParams: ({1} = Kategori, {2} = YayinTarihi format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy'), {3} = if $currentObject/ZorunluOkuma then ' · Zorunlu okuma' else ''),
+              Class: 'text-muted'
+            )
+          }
+        }
+      }
+    }
+  }
+};
+
+grant execute on microflow Icerik.DS_AnaSayfa_Ozet to Icerik.Calisan;
+grant view on page Icerik.Anasayfa to Icerik.Calisan;
