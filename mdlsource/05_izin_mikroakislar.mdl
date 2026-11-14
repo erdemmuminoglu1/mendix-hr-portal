@@ -519,7 +519,7 @@ begin
 end;
 
 /**
- * Faz 2 P3: karar oncesi onay bilgilerini yazar (commit etmez). Bekliyor durumundan onay yonetici onayidir
+ * Karar oncesi onay bilgilerini yazar (commit etmez). Bekliyor durumundan onay yonetici onayidir
  * (YoneticiOnaylayan, YoneticiOnayTarihi); Onaylandi'da OnayTarihi yazilir (yonetici son onaylayansa iki tarih
  * aynidir). Ret icin bir sey yazmaz.
  * @param $IzinTalebi Talep (Durum henuz eski)

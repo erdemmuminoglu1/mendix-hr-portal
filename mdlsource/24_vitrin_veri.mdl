@@ -3,12 +3,16 @@ mdl 1;
 /**
  * Vitrin verisi: sunum/ekran goruntusu icin gercekci etkinlik verisi (izin talepleri, duyurular, okuma kayitlari,
  * belge talepleri, izin bakiyeleri). Tarihler bugune gore goreli oldugundan takvim her zaman dolu gorunur.
- * Yalnizca Ortak.VitrinVeriYukle = true iken ve veritabaninda hic izin talebi yokken calisir (testleri etkilemez).
+ * Yalnizca Ortak.VitrinVeriYukle = true iken ve veritabaninda hic izin talebi yokken calisir.
+ * Varsayilan true: bulut ortami (Mendix Cloud) yerel configuration'i kullanmaz, canli demo dolu acilir.
+ * Yerel 'Default' configuration'da false: mxcli test / run --local ve Studio Pro bos veritabaniyla baslar
+ * (testler ve temiz DB e2e senaryolari etkilenmez). Yerelde vitrin icin: --constant Ortak.VitrinVeriYukle=true
  */
 create or modify constant Ortak.VitrinVeriYukle (
   Type: Boolean,
-  DefaultValue: false
+  DefaultValue: true
 );
+alter settings constant @Ortak.VitrinVeriYukle value 'false' in configuration 'Default';
 
 /**
  * Tek bir izin talebi olusturur; gun sayisi is kurallariyla hesaplanir, onay bilgileri duruma gore doldurulur.

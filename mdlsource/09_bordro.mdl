@@ -507,7 +507,7 @@ end;
 
 /**
  * Bordro_TopluYukle sayfasinin veri kaynagi: yeni (kaydedilmemis) yukleme nesnesi.
- * Faz 1 P4: menu oge(si) microflow yerine sayfayi acar (daraltilmis menude alt menu acik kaliyordu);
+ * Menu oge(si) microflow yerine sayfayi acar (daraltilmis menude alt menu acik kaliyordu);
  * eski ACT_Bordro_YuklemeBaslat kaldirildi (migrasyon/2026-11-04_bordro_yukle_menu.mdl).
  * @returns Yeni yukleme
  */

@@ -341,14 +341,8 @@ begin
   end if;
 end;
 
-/**
- * Vitrin verisi icin yer tutucu; gercek govde 24_vitrin_veri.mdl'de (sabit kapaliysa hicbir sey yapmaz).
- */
-create or modify microflow "Ortak"."SUB_VitrinVeri" ()
-folder 'DemoVeri'
-begin
-  log debug node 'DemoVeri' 'Vitrin verisi kapali.';
-end;
+-- Ortak.SUB_VitrinVeri 24_vitrin_veri.mdl'de tanimlidir (burada yer tutucu yok: 24 calistiktan sonra 04 yeniden
+-- calistirilabilsin diye). ASU_Baslangic, Icerik.SUB_Duyuru_TumHedefleriYenile gibi sonraki script'lerin microflow'larini cagirir.
 
 /**
  * Uygulamanin after-startup microflow'u: dil adlari, ardindan (veritabani bossa) demo veri.

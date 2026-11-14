@@ -1,5 +1,5 @@
 /**
- * Belge modulu microflow testleri (Faz 1 Parca 2): IBAN dogrulamasi ve bilgi degisikliginin calisan kaydina uygulanmasi.
+ * Belge modulu microflow testleri: IBAN dogrulamasi ve bilgi degisikliginin calisan kaydina uygulanmasi.
  * Her test kendi verisini olusturur; varsayilan @cleanup rollback ile geri alinir.
  */
 

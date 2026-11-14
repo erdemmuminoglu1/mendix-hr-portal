@@ -1,5 +1,5 @@
 /**
- * Ekip izin takvimi testleri (Faz 2 Parca 1): hucre durumlari, gizlilik (calisan gorunumu), kapsam.
+ * Ekip izin takvimi testleri: hucre durumlari, gizlilik (calisan gorunumu), kapsam.
  * Ekim 2026: 1 Ekim Persembe; 3-4 Ekim hafta sonu; 29 Ekim resmi tatil (demo veri). Satir 1 -> Sira 100 + gun.
  * Her test kendi verisini olusturur; varsayilan @cleanup rollback ile geri alinir.
  */

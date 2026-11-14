@@ -1,5 +1,5 @@
 /**
- * Icerik modulu microflow testleri (Faz 1 Parca 3): okuma kaydi, hedef kitle, duyuru dogrulamasi.
+ * Icerik modulu microflow testleri: okuma kaydi, hedef kitle, duyuru dogrulamasi.
  * Her test kendi verisini olusturur; varsayilan @cleanup rollback ile geri alinir.
  */
 

@@ -1,5 +1,5 @@
 /**
- * IK_Temel microflow testleri (Faz 1 Parca 3): gorev tanimi versiyonlari, calisan kaydi ve hareketler.
+ * IK_Temel microflow testleri: gorev tanimi versiyonlari, calisan kaydi ve hareketler.
  * Her test kendi verisini olusturur; varsayilan @cleanup rollback ile geri alinir.
  */
 

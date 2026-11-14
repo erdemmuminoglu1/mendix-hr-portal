@@ -1,5 +1,5 @@
 /**
- * Belge talebi sureleri raporu (Faz 2 Parca 4, rapor d): talep sayisi ve hazirlanma suresi (saat).
+ * Belge talebi sureleri raporu (rapor d): talep sayisi ve hazirlanma suresi (saat).
  * Test yili 2031 (baska veriyle karismasin diye); her test kendi calisanini olusturur, rollback ile geri alinir.
  */
 

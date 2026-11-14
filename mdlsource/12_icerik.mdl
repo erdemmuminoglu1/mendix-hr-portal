@@ -26,9 +26,9 @@ create or modify enumeration "Icerik"."OkumaFiltresi" (
 create or modify non-persistent entity "Icerik"."OkumaBilgisi" (
   "Okundu": Boolean default false,
   "OkunmaTarihi": DateTime,
-  /** Faz 2 P2: onceki surumu onaylamis, guncel surumu onaylamamis */
+  /** Onceki surumu onaylamis, guncel surumu onaylamamis */
   "EskiSurumOkundu": Boolean default false,
-  /** Faz 2 P2: zorunlu, okunmamis ve son okuma tarihi gecmis */
+  /** Zorunlu, okunmamis ve son okuma tarihi gecmis */
   "Gecikti": Boolean default false
 );
 

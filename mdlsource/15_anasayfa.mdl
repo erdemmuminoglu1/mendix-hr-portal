@@ -6,7 +6,7 @@ mdl 1;
 /** Ana sayfadaki "bekleyen islerim" sayilari (kalici degil). */
 create or modify non-persistent entity "Icerik"."AnaSayfaOzeti" (
   "OkunmamisZorunlu": Integer default 0,
-  /** Faz 2 P2: okunmamis zorunlu duyurulardan son okuma tarihi gecmis olanlar */
+  /** Okunmamis zorunlu duyurulardan son okuma tarihi gecmis olanlar */
   "GecikenZorunlu": Integer default 0,
   "BekleyenIzin": Integer default 0,
   "HazirBelge": Integer default 0,

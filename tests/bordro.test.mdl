@@ -1,5 +1,5 @@
 /**
- * Bordro modulu microflow testleri (Faz 1 Parca 2).
+ * Bordro modulu microflow testleri.
  * SUB_Bordro_DosyaAdiCoz: gecerli ad, yanlis ay (13), harf iceren yil, buyuk harf .PDF, eksik parca, PDF olmayan.
  * SUB_Bordro_DonemAdi ve SUB_Bordro_DosyaIsle (eslesme, ayni donemin yerine gecme, sicil bulunamadi).
  * Her test kendi verisini olusturur; varsayilan @cleanup rollback ile geri alinir.
@@ -118,7 +118,7 @@ declare $Neden enum Bordro.EslesmemeNedeni = $IlkHata/Neden;
 /
 
 /**
- * @test Bordro yukle sayfasinin veri kaynagi sifir sayacli yeni (kaydedilmemis) yukleme nesnesi dondurur (Parca 4)
+ * @test Bordro yukle sayfasinin veri kaynagi sifir sayacli yeni (kaydedilmemis) yukleme nesnesi dondurur
  * @expect $Yukleme != empty and $Toplam = 0 and $Eslesen = 0 and $Kayitli = 0
  */
 $Yukleme = call microflow Bordro.DS_Bordro_YeniYukleme();

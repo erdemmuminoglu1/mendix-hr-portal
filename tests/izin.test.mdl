@@ -1,5 +1,5 @@
 /**
- * Izin modulu microflow testleri (Faz 1 Parca 1).
+ * Izin modulu microflow testleri.
  * SUB_Izin_GunHesapla: hafta sonu, resmi tatil, arife yarim gun, tek gun yarim gun.
  * SUB_Izin_HakEdilen / SUB_Bakiye_Hesapla: 1 yildan az, 4/7/16 yil kidem, 17 ve 52 yas.
  * VAL_Izin_Belge: belge gerektiren turde belge zorunlu; IzinBelgesi talep silinince silinir (cascade).

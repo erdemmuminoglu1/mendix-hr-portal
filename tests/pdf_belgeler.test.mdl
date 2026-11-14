@@ -1,5 +1,5 @@
 /**
- * Faz 2 Parca 3 microflow testleri: izin formu ve calisma belgesi metinleri, onay alanlarinin yazilmasi,
+ * PDF belgeleri microflow testleri: izin formu ve calisma belgesi metinleri, onay alanlarinin yazilmasi,
  * PDF uretimi (Ortak.JA_PdfOlustur). Her test kendi verisini olusturur; varsayilan @cleanup rollback ile geri alinir.
  */
 

@@ -62,7 +62,7 @@ create or modify enumeration "Belge"."DegisiklikAlani" (
   "AcilDurumTelefon" 'Acil Durum Telefonu'
 );
 
-/** Faz 1 Parca 2: toplu bordro yuklemede bir dosyanin eslesmeme nedeni */
+/** Toplu bordro yuklemede bir dosyanin eslesmeme nedeni */
 create or modify enumeration "Bordro"."EslesmemeNedeni" (
   "GecersizAd" 'Geçersiz dosya adı',
   "SicilBulunamadi" 'Sicil bulunamadı',
@@ -110,7 +110,7 @@ create or modify persistent entity "IK_Temel"."Calisan" (
   "YakaTipi": Enumeration(IK_Temel.YakaTipi),
   "Lokasyon": Enumeration(IK_Temel.Lokasyon),
   "Aktif": Boolean default true,
-  /** Faz 1 Parca 2: bilgi degisikligi talebiyle guncellenen alanlar */
+  /** Bilgi degisikligi talebiyle guncellenen alanlar */
   "Adres": String(500),
   "IBAN": String(34),
   "AcilDurumKisisi": String(200),
@@ -134,7 +134,7 @@ create or modify persistent entity "Izin"."IzinTuru" (
   "BelgeGerekli": Boolean default false,
   "IKOnayiGerekli": Boolean default false,
   "MaksGun": Integer,
-  /** Faz 1: true ise talep gecmis tarihli olabilir (raporlu izin) */
+  /** True ise talep gecmis tarihli olabilir (raporlu izin) */
   "GecmisTarihliOlabilir": Boolean default false
 );
 
@@ -147,9 +147,9 @@ create or modify persistent entity "Izin"."IzinTalebi" (
   "Durum": Enumeration(Ortak.TalepDurumu) default 'Taslak',
   "RetGerekcesi": String(2000),
   "TalepTarihi": DateTime,
-  /** Faz 2 P3: yonetici onayinin zamani (izin formunda gosterilir) */
+  /** Yonetici onayinin zamani (izin formunda gosterilir) */
   "YoneticiOnayTarihi": DateTime,
-  /** Faz 2 P3: son onayin (Onaylandi) zamani; yonetici son onaylayansa YoneticiOnayTarihi ile ayni */
+  /** Son onayin (Onaylandi) zamani; yonetici son onaylayansa YoneticiOnayTarihi ile ayni */
   "OnayTarihi": DateTime
 );
 
@@ -172,13 +172,13 @@ create or modify persistent entity "Bordro"."Bordro" extends System.FileDocument
   "Yil": Integer,
   "Ay": Integer,
   "YuklenmeTarihi": DateTime,
-  /** Faz 1 Parca 2: calisan ilk indirdiginde true ("Yeni" etiketi) */
+  /** Calisan ilk indirdiginde true ("Yeni" etiketi) */
   "Indirildi": Boolean default false,
-  /** Faz 1 Parca 2: gosterim icin donem adi (or. 'Ekim 2026'); yuklemede SUB_Bordro_DonemAdi ile dolar */
+  /** Gosterim icin donem adi (or. 'Ekim 2026'); yuklemede SUB_Bordro_DonemAdi ile dolar */
   "DonemAdi": String(30)
 );
 
-/** Faz 1 Parca 2: IK'nin yukledigi bordro ZIP'i ve toplu yukleme sonucu */
+/** IK'nin yukledigi bordro ZIP'i ve toplu yukleme sonucu */
 create or modify persistent entity "Bordro"."BordroYukleme" extends System.FileDocument (
   "YuklemeTarihi": DateTime,
   "ToplamDosya": Integer default 0,
@@ -187,7 +187,7 @@ create or modify persistent entity "Bordro"."BordroYukleme" extends System.FileD
   "Eslesmeyen": Integer default 0
 );
 
-/** Faz 1 Parca 2: toplu yuklemede eslesmeyen dosya ve nedeni */
+/** Toplu yuklemede eslesmeyen dosya ve nedeni */
 create or modify persistent entity "Bordro"."YuklemeHatasi" (
   "DosyaAdi": String(400),
   "Neden": Enumeration(Bordro.EslesmemeNedeni)
@@ -200,16 +200,16 @@ create or modify persistent entity "Belge"."BelgeTalebi" (
   "Durum": Enumeration(Belge.BelgeTalepDurumu) default 'Bekliyor',
   "TalepTarihi": DateTime,
   "TeslimTarihi": DateTime,
-  /** Faz 1 Parca 2 */
+  /** IK belgeyi yukleyip talebi Hazirlandi yaptiginda yazilir */
   "HazirlanmaTarihi": DateTime,
   "RetGerekcesi": String(2000)
 );
 
-/** Faz 1 Parca 2: IK'nin belge talebine yukledigi hazir belge */
+/** IK'nin belge talebine yukledigi hazir belge */
 create or modify persistent entity "Belge"."HazirBelge" extends System.FileDocument (
 );
 
-/** Faz 2 P3: onaylanmis izin talebi icin uretilen PDF izin formu (indirilince silinir; IzinFormu_User = ureten) */
+/** Onaylanmis izin talebi icin uretilen PDF izin formu (indirilince silinir; IzinFormu_User = ureten) */
 create or modify persistent entity "Izin"."IzinFormu" extends System.FileDocument (
 );
 
@@ -229,7 +229,7 @@ create or modify persistent entity "Belge"."BilgiDegisiklikTalebi" (
   "EskiDeger": String(500),
   "YeniDeger": String(500),
   "Durum": Enumeration(Ortak.TalepDurumu) default 'Bekliyor',
-  /** Faz 1 Parca 2 */
+  /** Talep ve karar zamanlari */
   "TalepTarihi": DateTime,
   "KararTarihi": DateTime,
   "RetGerekcesi": String(2000)
@@ -243,14 +243,14 @@ create or modify persistent entity "Icerik"."Duyuru" (
   "BitisTarihi": DateTime,
   "Kategori": Enumeration(Icerik.DuyuruKategori) default 'Duyuru',
   "ZorunluOkuma": Boolean default false,
-  /** Faz 2 P2: hedefleme (bos = kisit yok; dolu olcutler VE ile birlesir) */
+  /** Hedefleme (bos = kisit yok; dolu olcutler VE ile birlesir) */
   "HedefLokasyon": Enumeration(IK_Temel.Lokasyon),
   "HedefYakaTipi": Enumeration(IK_Temel.YakaTipi),
-  /** Faz 2 P2: true ise gorunurluk Duyuru_Hedef listesine gore (kaydederken hesaplanir) */
+  /** True ise gorunurluk Duyuru_Hedef listesine gore (kaydederken hesaplanir) */
   "Hedefli": Boolean default false,
-  /** Faz 2 P2: zorunlu okumanin son tarihi (bos = yok) */
+  /** Zorunlu okumanin son tarihi (bos = yok) */
   "SonOkumaTarihi": DateTime,
-  /** Faz 2 P2: zorunlu duyurunun icerigi degisince artar; eski surumun okuma kayitlari gecersiz olur */
+  /** Zorunlu duyurunun icerigi degisince artar; eski surumun okuma kayitlari gecersiz olur */
   "Surum": Integer default 1,
   "SurumTarihi": DateTime,
   "SurumIcerigi": String(unlimited)
@@ -258,7 +258,7 @@ create or modify persistent entity "Icerik"."Duyuru" (
 
 create or modify persistent entity "Icerik"."OkumaKaydi" (
   "OkunmaTarihi": DateTime,
-  /** Faz 2 P2: onaylanan duyuru surumu; Gecerli=false ise duyuru sonradan guncellendi */
+  /** Onaylanan duyuru surumu; Gecerli=false ise duyuru sonradan guncellendi */
   "Surum": Integer default 1,
   "Gecerli": Boolean default true
 );
