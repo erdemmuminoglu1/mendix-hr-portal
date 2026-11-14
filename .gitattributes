@@ -1,0 +1,9 @@
+# Mendix model and packages are binary: never diff or convert line endings
+*.mpr     binary
+*.mxunit  binary
+*.mpk     binary
+*.jar     binary
+*.ttf     binary
+*.png     binary
+*.gif     binary
+*.pdf     binary

@@ -39,7 +39,7 @@ Dört role hizmet eden tek bir web portalı:
   duyuru sürümleme, raporlar), hepsi geçiyor.
 - **Tarayıcı uçtan uca senaryoları** (Playwright): her rol için akışlar, yetkisiz erişimde 403, Excel dışa aktarma,
   mobil görünüm.
-- **Kapılar:** sözdizimi → mxbuild (0 hata) → lint (0 hata, kalan 35 uyarı tek tek gerekçeli) → test.
+- **Kapılar:** sözdizimi → mxbuild (0 hata) → lint (0 hata, 0 uyarı) → test.
 
 ## Ölçüler
 

@@ -9,8 +9,8 @@ enforced **on the server**, not just hidden in the UI.
 
 ```bash
 python -m venv .venv-e2e
-.venv-e2e/Scripts/python -m pip install playwright
-.venv-e2e/Scripts/python -m pip install pymupdf      # only for the pdf scenario
+.venv-e2e/Scripts/python -m pip install -r e2e/requirements.txt
+.venv-e2e/Scripts/python -m playwright install chromium
 ```
 
 ## Running

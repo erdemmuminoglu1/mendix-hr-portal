@@ -40,7 +40,7 @@ A single web portal serving four roles:
   distribution, announcement versioning, reports), all passing.
 - **Browser end-to-end scenarios** (Playwright): flows for every role, 403 on unauthorised access, Excel export,
   mobile layout.
-- **Gates:** syntax → mxbuild (0 errors) → lint (0 errors; each of the remaining 35 warnings justified) → tests.
+- **Gates:** syntax → mxbuild (0 errors) → lint (0 errors, 0 warnings) → tests.
 
 ## In numbers
 

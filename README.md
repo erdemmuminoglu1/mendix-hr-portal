@@ -128,7 +128,7 @@ Every change goes through the same gates, in this order:
 | `mxbuild` (docker check) | **0 errors** |
 | Microflow tests (`mxcli test`) | **86 / 86** passing |
 | Browser end-to-end scenarios ([`e2e/`](e2e/README.md), Playwright) | all roles: leave, payslips, documents, announcements, calendar, PDF, reports |
-| Lint | 0 errors, 35 warnings (each reviewed and kept on purpose) |
+| Lint (`mxcli lint`) | 0 errors, 0 warnings (26 info notes: intended row-level access) |
 | Idempotency | running a script a second time writes nothing |
 
 ## Running locally
@@ -197,6 +197,7 @@ This is a portfolio project. Before a real company could use it, it would need:
 | Scheduled jobs | Year-end leave carry-over, balance renewal, read-deadline reminders |
 | Integrations | Payroll system, SGK, e-signature; kiosk or mobile access for blue-collar staff |
 | Operations | Separate test / acceptance / production environments, backups, monitoring, penetration testing |
+| Demo data | Turn off the demo data and the demo accounts whose password is in this README (`ASU_DemoVeri`, `Ortak.VitrinVeriYukle`) |
 | Cost | Mendix licence per user and hosting |
 
 ## License

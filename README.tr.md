@@ -84,7 +84,7 @@ Projede her değişiklik aynı sırayla şu kapılardan geçer:
 | `mxbuild` (docker check) | **0 hata** |
 | Microflow testleri (`mxcli test`) | **86/86** geçiyor |
 | Tarayıcı uçtan uca senaryoları (Playwright, `e2e/`) | İK raporları 20/20, izin, bordro, belge, duyuru, takvim, PDF |
-| Lint | 0 hata, 35 uyarı (bilinçli kalan tasarım kararları) |
+| Lint (`mxcli lint`) | 0 hata, 0 uyarı (26 bilgi notu: bilinçli satır bazlı erişim) |
 | İdempotans | script'ler ikinci çalıştırmada hiçbir şey yazmaz |
 
 ## Çalıştırma
@@ -150,6 +150,7 @@ Bu proje bir portföy çalışmasıdır. Gerçek bir şirkette kullanılmadan ö
 | Zamanlanmış işler | Yıl sonu izin devri, bakiye yenileme, son okuma tarihi hatırlatmaları |
 | Entegrasyonlar | Bordro sistemi, SGK, e-imza; mavi yaka çalışanlar için kiosk veya mobil erişim |
 | Operasyon | Test / kabul / canlı ortam ayrımı, yedekleme, izleme, sızma testi |
+| Demo veri | Demo veri ve şifresi README'de yazan demo hesaplar kapatılmalı (`ASU_DemoVeri`, `Ortak.VitrinVeriYukle`) |
 | Maliyet | Kullanıcı sayısına göre Mendix lisansı ve barındırma |
 
 ## Lisans

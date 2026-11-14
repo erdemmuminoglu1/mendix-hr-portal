@@ -1,0 +1,3 @@
+playwright==1.64.1
+# only for the pdf scenario (e2e/pdf)
+pymupdf
