@@ -2,6 +2,7 @@
  * Izin modulu microflow testleri (Faz 1 Parca 1).
  * SUB_Izin_GunHesapla: hafta sonu, resmi tatil, arife yarim gun, tek gun yarim gun.
  * SUB_Izin_HakEdilen / SUB_Bakiye_Hesapla: 1 yildan az, 4/7/16 yil kidem, 17 ve 52 yas.
+ * VAL_Izin_Belge: belge gerektiren turde belge zorunlu; IzinBelgesi talep silinince silinir (cascade).
  * Her test kendi verisini olusturur; varsayilan @cleanup rollback ile geri alinir.
  * 2031 tarihleri demo resmi tatillerle (2026) cakismasin diye secildi. 2031-01-06 Pazartesi.
  */
@@ -234,4 +235,70 @@ $UzunTalep = create Izin.IzinTalebi (GunSayisi = 11, Izin.IzinTalebi_IzinTuru = 
 $KisaTalep = create Izin.IzinTalebi (GunSayisi = 10, Izin.IzinTalebi_IzinTuru = $Yillik);
 $Uzun = call microflow Izin.SUB_Izin_IKOnayiGerekli(IzinTalebi = $UzunTalep);
 $Kisa = call microflow Izin.SUB_Izin_IKOnayiGerekli(IzinTalebi = $KisaTalep);
+/
+
+-- ===================== VAL_Izin_Belge =====================
+
+/**
+ * @test Belge gerektiren tur, belge yok: gonderilemez
+ * @expect not($Gecerli)
+ */
+$Rapor = create Izin.IzinTuru (Ad = 'Test raporlu', BelgeGerekli = true);
+commit $Rapor;
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2031, 1, 6), Bitis = dateTimeUTC(2031, 1, 7), YarimGun = false, Izin.IzinTalebi_IzinTuru = $Rapor);
+commit $Talep;
+$Gecerli = call microflow Izin.VAL_Izin_Belge(IzinTalebi = $Talep);
+/
+
+/**
+ * @test Belge gerektiren tur, talebe bagli belge var: gecerli
+ * @expect $Gecerli
+ */
+$Rapor = create Izin.IzinTuru (Ad = 'Test raporlu', BelgeGerekli = true);
+commit $Rapor;
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2031, 1, 6), Bitis = dateTimeUTC(2031, 1, 7), YarimGun = false, Izin.IzinTalebi_IzinTuru = $Rapor);
+commit $Talep;
+$Belge = create Izin.IzinBelgesi (Name = 'rapor.pdf', Izin.IzinBelgesi_IzinTalebi = $Talep);
+commit $Belge;
+$Gecerli = call microflow Izin.VAL_Izin_Belge(IzinTalebi = $Talep);
+/
+
+/**
+ * @test Baska talebin belgesi sayilmaz: belge gerektiren turde yine gonderilemez
+ * @expect not($Gecerli)
+ */
+$Rapor = create Izin.IzinTuru (Ad = 'Test raporlu', BelgeGerekli = true);
+commit $Rapor;
+$Diger = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2031, 1, 6), Bitis = dateTimeUTC(2031, 1, 7), YarimGun = false, Izin.IzinTalebi_IzinTuru = $Rapor);
+commit $Diger;
+$Belge = create Izin.IzinBelgesi (Name = 'rapor.pdf', Izin.IzinBelgesi_IzinTalebi = $Diger);
+commit $Belge;
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2031, 1, 13), Bitis = dateTimeUTC(2031, 1, 14), YarimGun = false, Izin.IzinTalebi_IzinTuru = $Rapor);
+commit $Talep;
+$Gecerli = call microflow Izin.VAL_Izin_Belge(IzinTalebi = $Talep);
+/
+
+/**
+ * @test Belge gerektirmeyen tur (yillik izin): belgesiz gecerli
+ * @expect $Gecerli
+ */
+$Yillik = create Izin.IzinTuru (Ad = 'Test yillik', YillikIzinMi = true, BelgeGerekli = false);
+commit $Yillik;
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2031, 1, 6), Bitis = dateTimeUTC(2031, 1, 7), YarimGun = false, Izin.IzinTalebi_IzinTuru = $Yillik);
+commit $Talep;
+$Gecerli = call microflow Izin.VAL_Izin_Belge(IzinTalebi = $Talep);
+/
+
+/**
+ * @test Talep silinince belgesi de silinir (IzinBelgesi_IzinTalebi on delete cascade)
+ * @expect $Kalan = empty
+ */
+$Rapor = create Izin.IzinTuru (Ad = 'Test raporlu', BelgeGerekli = true);
+commit $Rapor;
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2031, 1, 6), Bitis = dateTimeUTC(2031, 1, 7), YarimGun = false, Izin.IzinTalebi_IzinTuru = $Rapor);
+commit $Talep;
+$Belge = create Izin.IzinBelgesi (Name = 'silinecek.pdf', Izin.IzinBelgesi_IzinTalebi = $Talep);
+commit $Belge;
+delete $Talep;
+retrieve $Kalan from Izin.IzinBelgesi where [Name = 'silinecek.pdf'] first;
 /

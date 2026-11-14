@@ -27,6 +27,7 @@ A single web portal serving four roles:
 |---|---|
 | **Authorisation on the server, with XPath entity access rules** | In the Mendix 11 client, when a page's data request is replayed with an unauthorised session, the server can still answer 200. What protects the data is entity access, not page access — I verified this by replaying requests in the browser. Hiding things in the UI is not enough. |
 | **Managers cannot see their team's payslips** | A business rule. With `revoke read (...)` those attributes are never sent in the runtime response at all (checked by inspecting the response). |
+| **Leave documents: a separate entity, invisible to managers** | A medical report is special-category personal data under KVKK (Turkey's data-protection law). The document is its own `FileDocument` entity, so it gets its own access rule: the owner and HR only, nothing for the manager role, even though managers approve the request. Submission is blocked without a document for leave types that require one, and every download is written to the audit log. Verified in the browser: the manager's server responses do not contain the file. |
 | **Targeted announcements: audience computed on save** | XPath cannot compare two attributes, and there is no path from an announcement to the employee in the session, so a location / collar-type condition can't be written as an access rule. Instead the audience is written to the `Duyuru_Hedef` list when the announcement is saved, and the rule checks that list. |
 | **Reports as view entities** | Aggregation happens in the database; no fetching a list in a microflow and counting it. Because OQL can't filter child rows in a left join and can't aggregate a grouped expression in the same query, a two-layer view is used (row-level view → aggregate). |
 | **Calendar from non-persistent objects** | Without touching entity access rules, the server decides that an employee only sees "on leave" while managers and HR see type and status. Role and scope are re-evaluated on the server on every call; nothing coming from the client is trusted. |
@@ -35,7 +36,7 @@ A single web portal serving four roles:
 
 ## Quality
 
-- **81 automated microflow tests** (day count, statutory entitlement, balance, overlap, approval flow, payslip
+- **86 automated microflow tests** (day count, statutory entitlement, balance, overlap, approval flow, payslip
   distribution, announcement versioning, reports), all passing.
 - **Browser end-to-end scenarios** (Playwright): flows for every role, 403 on unauthorised access, Excel export,
   mobile layout.
@@ -46,10 +47,10 @@ A single web portal serving four roles:
 | | |
 |---|---|
 | Custom modules | 6 |
-| Entities | 37 |
-| Microflows | 200 |
-| Pages | 51 |
-| Automated tests | 81 |
+| Entities | 38 |
+| Microflows | 208 |
+| Pages | 52 |
+| Automated tests | 86 |
 | Roles | 4 |
 
 ## Limitations

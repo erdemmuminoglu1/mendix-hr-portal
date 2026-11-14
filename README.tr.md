@@ -4,7 +4,7 @@ Kurgusal şirket **Karaçam Endüstri A.Ş.** (alüminyum profil üretimi, İzmi
 rol bazlı bir **İK portalı**. Çalışanlar izin, bordro, belge ve bilgi değişikliği taleplerini kendileri yönetir;
 yöneticiler ekiplerinin izinlerini onaylar; İK uzmanları tüm süreci tek yerden yürütür ve raporlar.
 
-> Mendix 11.15 · Türkçe arayüz · 6 özel modül · 37 entity · 200 microflow · 51 sayfa · 81 otomatik microflow testi
+> Mendix 11.15 · Türkçe arayüz · 6 özel modül · 38 entity · 208 microflow · 52 sayfa · 86 otomatik microflow testi
 >
 > 📄 **[Vaka çalışması: sorun, tasarım kararları ve gerekçeleri](docs/VAKA-CALISMASI.md)** · 🇬🇧 [English README](README.md)
 
@@ -14,7 +14,7 @@ yöneticiler ekiplerinin izinlerini onaylar; İK uzmanları tüm süreci tek yer
 
 | Alan | Neler var |
 |---|---|
-| **İzin yönetimi** | Talep → yönetici onayı → (gerekirse) İK ikinci onayı akışı; ret gerekçesi zorunlu; bakiye ve çakışma denetimi; hafta sonu / resmi tatil / yarım gün hesabı; kıdeme ve yaşa göre yasal yıllık izin hakkı |
+| **İzin yönetimi** | Talep → yönetici onayı → (gerekirse) İK ikinci onayı akışı; ret gerekçesi zorunlu; bakiye ve çakışma denetimi; hafta sonu / resmi tatil / yarım gün hesabı; kıdeme ve yaşa göre yasal yıllık izin hakkı; raporlu, evlilik, doğum ve babalık izninde **belge zorunlu** (belgesiz talep gönderilemez) |
 | **Ekip izin takvimi** | Aylık ısı haritası: kişi × gün. Onaylı, yarım gün, onay bekleyen, hafta sonu, resmi tatil ayrı renk. Çalışan yalnızca "izinli" görür; izin türünü yalnızca yönetici ve İK görür |
 | **Bordro** | İK toplu ZIP yükler, dosyalar sicil numarasına göre çalışanlara dağıtılır; hatalı dosyalar yükleme sonucunda raporlanır; çalışan yalnızca kendi bordrosunu indirir |
 | **Belge talepleri** | Çalışma belgesi, maaş yazısı, SGK dökümü. İK belgeyi yükler **ya da çalışma belgesini otomatik PDF üretir** (Apache PDFBox, Türkçe karakterli gömülü yazı tipi) |
@@ -45,7 +45,7 @@ Tüm ekranlar: [`docs/ekran/`](docs/ekran/).
 | Rol | Ne görür / yapar |
 |---|---|
 | **Çalışan** | Yalnızca kendi kaydı, izinleri, bordrosu, belgeleri; duyuruları okur ve onaylar |
-| **Yönetici** | Çalışan haklarına ek olarak ekibinin izin talepleri ve hareketleri; onaylar / reddeder. **Ekibin bordrosunu ve özlük belgelerini göremez** |
+| **Yönetici** | Çalışan haklarına ek olarak ekibinin izin talepleri ve hareketleri; onaylar / reddeder. **Ekibin bordrosunu, özlük belgelerini ve izin belgelerini (ör. sağlık raporu) göremez** |
 | **İK uzmanı** | Tüm kayıtlar, duyuru yayınlama, bordro yükleme, belge hazırlama, raporlar |
 | **Sistem yöneticisi** | Kullanıcı ve ayarlar |
 
@@ -65,7 +65,7 @@ tarayıcı testiyle doğrulandı).
 - **Sunucu tarafı iş kuralları microflow'larda:** gün sayısı, bakiye, çakışma, ikinci onay gereksinimi, yıllık izin
   hakkı hesabı ayrı alt microflow'lardır ve tek tek test edilir (`SUB_Izin_GunHesapla`, `SUB_Izin_HakEdilen`, ...).
 - **Java action:** PDF üretimi için Apache PDFBox (Apache 2.0). AGPL lisanslı kütüphaneler bilinçli olarak dışarıda.
-- **Denetim izi:** bordro/izin/belge işlemleri `DenetimKaydi`'na yazılır; ayrı sayfadan İK izler.
+- **Denetim izi:** bordro/izin/belge işlemleri `DenetimKaydi`'na yazılır (izin belgesinin her indirilişi dahil); ayrı sayfadan İK izler.
 - **Hata ve sınır durumları:** ZIP'te eşleşmeyen dosya, ters tarih, geçmiş tarihli talep, bakiyeyi aşan izin,
   aynı dönemde çakışan talep, yeniden onay gerektiren duyuru güncellemesi gibi durumlar testlerle kapsanır.
 
@@ -77,7 +77,7 @@ Projede her değişiklik aynı sırayla şu kapılardan geçer:
 |---|---|
 | Sözdizimi ve referans denetimi | temiz |
 | `mxbuild` (docker check) | **0 hata** |
-| Microflow testleri (`mxcli test`) | **81/81** geçiyor |
+| Microflow testleri (`mxcli test`) | **86/86** geçiyor |
 | Tarayıcı uçtan uca senaryoları (Playwright, `e2e/`) | İK raporları 20/20, izin, bordro, belge, duyuru, takvim, PDF |
 | Lint | 0 hata, 35 uyarı (bilinçli kalan tasarım kararları) |
 | İdempotans | script'ler ikinci çalıştırmada hiçbir şey yazmaz |
@@ -107,17 +107,19 @@ Testler: `./mxcli test tests/ -p IKPortal.mpr --local` · Tarayıcı senaryolar�
 
 ## Geliştirme yöntemi
 
-Model, **mxcli / MDL (Mendix Definition Language)** ile script olarak yazıldı (`mdlsource/00..24_*.mdl`);
+Model, **mxcli / MDL (Mendix Definition Language)** ile script olarak yazıldı (`mdlsource/00..25_*.mdl`);
 her script yeniden çalıştırılabilir (idempotent) ve sürüm kontrolündedir. Studio Pro ile açılıp düzenlenebilir.
 Geliştirme, yapay zekâ destekli (Claude Code) bir iş akışıyla yapıldı: gereksinimleri, kapsamı ve kabul ölçütlerini
 ben belirledim ([`docs/GEREKSINIMLER.md`](docs/GEREKSINIMLER.md)), sonuçları gözden geçirip yukarıdaki kalite kapılarıyla doğruladım.
+Bazı parçaları Studio Pro'da kendim yaptım: örneğin izin belgesi entity'si, ilişkisi ve erişim kuralları (yöneticiye
+erişim yok); ardından script'ler modele uyacak şekilde güncellendi, çevresindeki microflow, sayfa ve testler Claude Code ile yazıldı.
 
 ## Dosya haritası
 
 | Yol | İçerik |
 |---|---|
 | `mdlsource/` | Model script'leri (veri modeli, güvenlik, microflow'lar, sayfalar, raporlar) |
-| `tests/` | Microflow testleri (81) |
+| `tests/` | Microflow testleri (86) |
 | `e2e/` | Playwright tarayıcı senaryoları ve ekran görüntüleri |
 | `docs/` | Ekran görüntüleri, vaka çalışması, gereksinimler |
 | `docs/GEREKSINIMLER.md` | Gereksinimler: roller, veri modeli, kapsam |

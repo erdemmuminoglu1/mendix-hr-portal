@@ -3,8 +3,10 @@ A) calisan1 3 gunluk yillik izin -> yonetici1 onayi -> bakiyede kullanilan 3
 B) calisan1 ucretsiz izin -> yonetici1 onayi (IK'ya duser) -> ik1 onayi
 C) dogrulama mesaji (bitis < baslangic), ret gerekcesi zorunlulugu ve ret
 D) menuler ve calisan1'in baskasinin talebini gorememesi
+E) belge gerektiren izin (Raporlu): belgesiz gonderilemez, belgeyle gider; yonetici1 belgeyi goremez
+   (sunucu yanitlarinda da yok); ik1 indirir ve denetim kaydi olusur. (Yillik izin belgesiz gider: A.)
 """
-import sys, re
+import sys, re, os
 from ortak import *
 
 SONUC = []
@@ -213,6 +215,70 @@ with sync_playwright() as p:
     ekran(mobil, "m3_onay_bekleyenler_ik_mobil")
     kontrol("Mobil ik1: onay bekleyenlerde yatay tasma yok",
             not mobil.evaluate("document.documentElement.scrollWidth > window.innerWidth + 1"))
+
+    # ---------- E) Belge gerektiren izin (Raporlu) ----------
+    belge_yolu = os.path.join(OUT, "rapor_e2e.pdf")
+    with open(belge_yolu, "wb") as f:
+        f.write(b"%PDF-1.4 1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj "
+                b"trailer<</Root 1 0 R>> %%EOF")
+    talep_olustur(calisan, "Raporlu İzin", "14.12.2026", "15.12.2026", "E senaryosu")
+    hata = calisan.locator(".mx-name-cbTur .alert, .mx-name-cbTur .mx-validation-message").first
+    hata.wait_for(timeout=10000)
+    kontrol("E: Raporlu izin belgesiz gonderilemez", "belge eklemelisiniz" in hata.inner_text(), hata.inner_text())
+    ekran(calisan, "e1_belgesiz")
+    calisan.locator(".mx-name-btnTalepBelgeEkle").click()
+    calisan.wait_for_selector(".mx-name-fmIzinBelge", timeout=15000)
+    calisan.locator(".mx-name-fmIzinBelge input[type=file]").set_input_files(belge_yolu)
+    calisan.wait_for_timeout(500)
+    calisan.wait_for_load_state("networkidle")
+    calisan.locator(".mx-name-btnIzinBelgeKaydet").click()
+    calisan.wait_for_selector(".mx-name-txtTalepBelgeAd", timeout=15000)
+    kontrol("E: eklenen belge talep formundaki listede", "rapor_e2e.pdf" in calisan.locator(".mx-name-lvTalepBelgeler").inner_text())
+    ekran(calisan, "e2_belge_eklendi")
+    calisan.locator(".mx-name-btnGonder").click()
+    m = mesaj_kapat(calisan)
+    kontrol("E: belgeyle gonderildi", "yöneticinizin onayına" in m, m)
+
+    # yonetici1: detayda belge listesi bos; sayfanin sunucu yanitlarinda dosya adi yok
+    yanitlar = []
+    yonetici.on("response", lambda r: "/xas/" in r.url and yanitlar.append(r))
+    git(yonetici, "izin-onay")
+    yonetici.locator(".mx-name-dgEkip [role=row]").filter(has_text="Raporlu").first.locator(".mx-name-lbEkipDetay").click()
+    yonetici.wait_for_selector(".mx-name-lvDetayBelgeler", timeout=15000)
+    yonetici.wait_for_load_state("networkidle")
+    metinler = []
+    for r in yanitlar:
+        try:
+            metinler.append(r.text())
+        except Exception:
+            pass
+    kontrol("E: yonetici1 detayda belge goremez (liste bos)", yonetici.locator(".mx-name-txtDetayBelgeAd").count() == 0)
+    kontrol("E: yonetici1'e giden sunucu yanitlarinda belge yok", not any("rapor_e2e" in t for t in metinler), f"{len(metinler)} yanit")
+    ekran(yonetici, "e3_detay_yonetici_belgesiz")
+
+    # calisan1 (sahibi) kendi detayinda belgeyi gorur
+    git(calisan, "izinlerim")
+    calisan.locator(".mx-name-dgTaleplerim [role=row]").filter(has_text="Raporlu").first.locator("[role=gridcell]").first.click()
+    calisan.wait_for_selector(".mx-name-lvDetayBelgeler", timeout=15000)
+    calisan.wait_for_load_state("networkidle")
+    kontrol("E: calisan1 kendi detayinda belgeyi gorur", "rapor_e2e.pdf" in calisan.locator(".mx-name-lvDetayBelgeler").inner_text())
+
+    # ik1: tum talepler -> detay -> indir -> denetim kaydi
+    git(ik, "tum-izin-talepleri")
+    ik.locator(".mx-name-dgTum [role=row]").filter(has_text="Raporlu").first.locator("[role=gridcell]").first.click()
+    ik.wait_for_selector(".mx-name-btnDetayBelgeIndir", timeout=15000)
+    with ik.expect_download(timeout=30000) as d:
+        ik.locator(".mx-name-btnDetayBelgeIndir").first.click()
+    dl = d.value
+    yol = os.path.join(OUT, "indirilen_" + dl.suggested_filename)
+    dl.save_as(yol)
+    kontrol("E: ik1 belgeyi indirir", dl.suggested_filename == "rapor_e2e.pdf" and open(yol, "rb").read(5) == b"%PDF-", dl.suggested_filename)
+    ekran(ik, "e4_detay_ik")
+    git(ik, "denetim-kayitlari")
+    ik.wait_for_selector(".mx-name-dgDenetim [role=gridcell]", timeout=15000)
+    dn = ik.locator(".mx-name-dgDenetim").inner_text()
+    kontrol("E: denetim kaydi 'İzin belgesi indirildi' (ik1, dosya adi)",
+            "İzin belgesi indirildi" in dn and "rapor_e2e.pdf" in dn and "ik1" in dn)
 
     for pg in (calisan, yonetici, ik, mobil):
         cikis(pg)

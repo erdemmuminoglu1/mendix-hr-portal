@@ -32,7 +32,7 @@ concurrent sessions.
 
 | Folder | Covers | DB |
 |---|---|---|
-| `izin/` | Leave request → manager approval → HR second approval, rejection reason, balance and overlap checks | clean |
+| `izin/` | Leave request → manager approval → HR second approval, rejection reason, balance and overlap checks; required leave documents (cannot submit without one, manager cannot see it, HR download is audited) | clean |
 | `bordro_belge/` | Bulk payslip ZIP upload and result report, "my payslips" and download, manager cannot see team payslips, document requests, personal-info change requests (IBAN validation), audit log, mobile view | clean |
 | `icerik_profil/` | Role-based menus and home pages, targeted and mandatory announcements, "I have read it", my team and employee detail (personal fields not sent to managers), job descriptions and versions, employee movements (promotion, exit) | clean |
 | `takvim/` | Team leave calendar: scope per role, privacy (employees see only "on leave"), month navigation, HR unit filter, mobile layout | any |

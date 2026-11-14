@@ -101,6 +101,25 @@ create or modify page "Izin"."Izin_Talep" folder 'Sayfa' (
             Class: 'text-muted'
           )
           textarea taAciklama (Label: 'Açıklama', Attribute: Aciklama, NumberOfLines: 3)
+          -- Belgeler: 25_izin_belge.mdl (BelgeGerekli turlerde gonderim icin zorunlu)
+          container ctnTalepBelgeler (DesignProperties: ('Spacing': ('margin-top': 'M'))) {
+            dynamictext txtTalepBelgelerBaslik (Content: 'Belgeler', RenderMode: H5)
+            dynamictext txtTalepBelgelerNot (
+              Content: 'Raporlu, evlilik, doğum ve babalık izinlerinde belge zorunludur.',
+              Class: 'text-muted'
+            )
+            listview lvTalepBelgeler (
+              DataSource: database from $currentObject/Izin.IzinBelgesi_IzinTalebi/Izin.IzinBelgesi sort by Name asc
+            ) {
+              dynamictext txtTalepBelgeAd (Content: '{1}', ContentParams: ({1} = Name))
+            }
+            actionbutton btnTalepBelgeEkle (
+              Caption: 'Belge ekle',
+              Action: call microflow Izin.ACT_IzinBelgesi_Ekle(IzinTalebi = $IzinTalebi),
+              Icon: Atlas_Core.Atlas."add",
+              DesignProperties: ('Spacing': ('margin-top': 'S'))
+            )
+          }
           footer {
             actionbutton btnGonder (
               Caption: 'Gönder',
@@ -231,6 +250,27 @@ create or modify page "Izin"."Izin_Detay" folder 'Sayfa' (
           }
           container ctnRetGerekcesi (Class: 'alert alert-danger', Visible: Durum in (Reddedildi), DesignProperties: ('Spacing': ('margin-top': 'M'))) {
             dynamictext txtDetayRet (Content: 'Ret gerekçesi: {1}', ContentParams: ({1} = RetGerekcesi))
+          }
+          -- Belgeler: 25_izin_belge.mdl. Yonetici rolunun IzinBelgesi erisimi yok (KVKK); liste ona bos gelir.
+          container ctnDetayBelgeler (DesignProperties: ('Spacing': ('margin-top': 'M'))) {
+            dynamictext txtDetayBelgelerBaslik (Content: 'Belgeler', RenderMode: H5)
+            listview lvDetayBelgeler (
+              DataSource: database from $currentObject/Izin.IzinBelgesi_IzinTalebi/Izin.IzinBelgesi sort by Name asc
+            ) {
+              container ctnDetayBelgeSatir (DesignProperties: ('Spacing': ('margin-bottom': 'S'))) {
+                dynamictext txtDetayBelgeAd (Content: '{1}', ContentParams: ({1} = Name))
+                actionbutton btnDetayBelgeIndir (
+                  Caption: 'İndir',
+                  Action: call microflow Izin.ACT_IzinBelgesi_Indir(IzinBelgesi = $currentObject),
+                  Icon: Atlas_Core.Atlas."download-bottom",
+                  DesignProperties: ('Spacing': ('margin-left': 'S'))
+                )
+              }
+            }
+            dynamictext txtDetayBelgelerNot (
+              Content: 'Belgeleri yalnızca talep sahibi ve İK görüntüler.',
+              Class: 'text-muted'
+            )
           }
         }
         dataview dvYetki (DataSource: microflow Izin.DS_Izin_TalepYetkisi(IzinTalebi = $IzinTalebi)) {

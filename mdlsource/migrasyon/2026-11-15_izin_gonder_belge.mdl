@@ -1,0 +1,5 @@
+mdl 1;
+-- Tek seferlik: VAL_Izin_Gonder'e VAL_Izin_Belge cagrisi eklendi (25_izin_belge.mdl); Studio Pro'nun cizdigi akisa yeni
+-- adim yerinde sigdirilamiyor (MDL-V1-REBUILD). Silinir, 05_izin_mikroakislar.mdl yeniden olusturur.
+-- Bu microflow'un modul rolu yetkisi yok (yalnizca ACT_Izin_Gonder'den cagrilir).
+drop microflow Izin.VAL_Izin_Gonder;

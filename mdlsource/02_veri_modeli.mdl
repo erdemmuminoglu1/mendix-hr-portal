@@ -213,6 +213,10 @@ create or modify persistent entity "Belge"."HazirBelge" extends System.FileDocum
 create or modify persistent entity "Izin"."IzinFormu" extends System.FileDocument (
 );
 
+/** İzin talebine eklenen belge (rapor, nikâh cüzdanı vb.) */
+create or modify persistent entity "Izin"."IzinBelgesi" extends System.FileDocument (
+);
+
 /** Ozluk dosyasi belgesi (KVKK: ozel nitelikli olabilir) */
 create or modify persistent entity "Belge"."OzlukBelgesi" extends System.FileDocument (
   "BelgeTuru": Enumeration(Belge.OzlukBelgeTuru),
@@ -285,6 +289,7 @@ create or modify association "Izin"."IzinTalebi_Onaylayan" from "Izin"."IzinTale
 create or modify association "Izin"."IzinTalebi_YoneticiOnaylayan" from "Izin"."IzinTalebi" to "IK_Temel"."Calisan";
 create or modify association "Izin"."IzinFormu_User" from "Izin"."IzinFormu" to "System"."User" on delete cascade;
 create or modify association "Izin"."IzinBakiyesi_Calisan" from "Izin"."IzinBakiyesi" to "IK_Temel"."Calisan" on delete cascade;
+create or modify association "Izin"."IzinBelgesi_IzinTalebi" from "Izin"."IzinBelgesi" to "Izin"."IzinTalebi" on delete cascade;
 
 create or modify association "Bordro"."Bordro_Calisan" from "Bordro"."Bordro" to "IK_Temel"."Calisan" on delete cascade;
 create or modify association "Bordro"."YuklemeHatasi_BordroYukleme" from "Bordro"."YuklemeHatasi" to "Bordro"."BordroYukleme" on delete cascade;

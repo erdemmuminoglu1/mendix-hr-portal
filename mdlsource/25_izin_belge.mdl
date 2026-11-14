@@ -1,0 +1,146 @@
+mdl 1;
+-- Izin belgesi: IzinTuru.BelgeGerekli = true olan turlerde (raporlu, evlilik, dogum, babalik izni) talep, en az bir
+-- belge eklenmeden gonderilemez (VAL_Izin_Belge; VAL_Izin_Gonder'den cagrilir, 05_izin_mikroakislar.mdl).
+-- Entity ve iliski: 02_veri_modeli.mdl; erisim kurallari: 03_guvenlik.mdl. KVKK: saglik raporu ozel nitelikli kisisel
+-- veridir; belgeyi talep sahibi ve IK gorur, Yonetici rolunun IzinBelgesi uzerinde hicbir hakki yoktur. Her indirme
+-- denetim kaydina yazilir.
+-- Sayfa widget'lari: 06_izin_sayfalar.mdl (Izin_Talep, Izin_Detay) bu script'teki microflow'lari cagirir; once bu
+-- script calistirilir.
+
+-- ===================== Dogrulama =====================
+
+/**
+ * Gonderim dogrulamasi: izin turu belge gerektiriyorsa talebe bagli en az bir belge olmali.
+ * @param $IzinTalebi Talep (izin turu secilmis)
+ * @returns true ise belge gerekmiyor ya da eklenmis
+ */
+create or modify microflow "Izin"."VAL_Izin_Belge" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+returns Boolean
+folder 'Dogrulama'
+begin
+  retrieve $Tur from $IzinTalebi/Izin.IzinTalebi_IzinTuru;
+  if $Tur = empty then
+    return true;
+  end if;
+  if not($Tur/BelgeGerekli) then
+    return true;
+  end if;
+  retrieve $Belge from Izin.IzinBelgesi
+    where [Izin.IzinBelgesi_IzinTalebi = $IzinTalebi]
+    first;
+  if $Belge = empty then
+    validation feedback $IzinTalebi/Izin.IzinTalebi_IzinTuru message 'Bu izin türü için belge eklemelisiniz (rapor, nikâh cüzdanı vb.).';
+    return false;
+  end if;
+  return true;
+end;
+
+-- ===================== Islemler =====================
+
+/**
+ * Belge ekle (Izin_Talep popup): yalnizca talep sahibi, yalnizca Taslak. Belgeyi baglayabilmek icin talep taslak
+ * olarak kaydedilir; talebe bagli yeni (kaydedilmemis) belge olusturulur ve IzinBelgesi_Yukle popup'i acilir.
+ * @param $IzinTalebi Taslak talep
+ */
+create or modify microflow "Izin"."ACT_IzinBelgesi_Ekle" (
+  $IzinTalebi: Izin.IzinTalebi
+)
+folder 'Islemler'
+begin
+  $SahibiMi = call microflow Izin.SUB_Izin_SahibiMi(IzinTalebi = $IzinTalebi);
+  if not($SahibiMi) then
+    show message 'Belgeyi yalnızca talep sahibi ekleyebilir.' type Error;
+    return;
+  end if;
+  if $IzinTalebi/Durum != Ortak.TalepDurumu.Taslak then
+    show message 'Belge yalnızca taslak talebe eklenebilir.' type Error;
+    return;
+  end if;
+  call microflow Izin.SUB_Izin_TaslakKaydet(IzinTalebi = $IzinTalebi);
+  $Belge = create Izin.IzinBelgesi (Izin.IzinBelgesi_IzinTalebi = $IzinTalebi);
+  show page Izin.IzinBelgesi_Yukle (IzinBelgesi = $Belge);
+end;
+
+/**
+ * Belgeyi kaydet (IzinBelgesi_Yukle popup): dosya secilmis olmali; liste guncellensin diye refresh ile commit.
+ * @param $IzinBelgesi Yeni belge
+ */
+create or modify microflow "Izin"."ACT_IzinBelgesi_Kaydet" (
+  $IzinBelgesi: Izin.IzinBelgesi
+)
+folder 'Islemler'
+begin
+  if not($IzinBelgesi/HasContents) then
+    show message 'Bir dosya seçiniz.' type Warning;
+    return;
+  end if;
+  commit $IzinBelgesi with events refresh;
+  close page;
+end;
+
+/**
+ * Belgeyi indir (Izin_Detay): talep sahibi veya IK; her indirme denetim kaydina yazilir (KVKK: ozel nitelikli
+ * belgeye kim, ne zaman eristi).
+ * @param $IzinBelgesi Belge
+ */
+create or modify microflow "Izin"."ACT_IzinBelgesi_Indir" (
+  $IzinBelgesi: Izin.IzinBelgesi
+)
+folder 'Islemler'
+begin
+  retrieve $Talep from $IzinBelgesi/Izin.IzinBelgesi_IzinTalebi;
+  if $Talep = empty then
+    show message 'Belgenin bağlı olduğu talep bulunamadı.' type Error;
+    return;
+  end if;
+  $SahibiMi = call microflow Izin.SUB_Izin_SahibiMi(IzinTalebi = $Talep);
+  $IKMi = call microflow Izin.SUB_Izin_IKMi();
+  if not($SahibiMi) and not($IKMi) then
+    show message 'Bu belgeyi indirme yetkiniz yok.' type Error;
+    return;
+  end if;
+  $Denetim = call microflow Ortak.SUB_Denetim_Kaydet(Islem = 'İzin belgesi indirildi', Nesne = $IzinBelgesi/Name, NesneId = '');
+  download file $IzinBelgesi;
+end;
+
+-- ===================== Sayfa =====================
+
+/** Izin belgesi yukle (calisan, popup). */
+create or modify page "Izin"."IzinBelgesi_Yukle" folder 'Sayfa' (
+  Title: 'Belge ekle',
+  Layout: Atlas_Core.PopupLayout,
+  PopupResizable: true,
+  PopupCloseAction: btnIzinBelgeVazgec,
+  Params: ( $IzinBelgesi: Izin.IzinBelgesi )
+) {
+  layoutgrid lgIzinBelge {
+    row {
+      column (DesktopWidth: AutoFill) {
+        dataview dvIzinBelge (DataSource: $IzinBelgesi) {
+          filemanager fmIzinBelge (Label: 'Dosya', Type: Upload, MaxFileSize: 10, AllowedExtensions: '.pdf,.jpg,.jpeg,.png')
+          dynamictext txtIzinBelgeNot (
+            Content: 'PDF, JPG veya PNG; en fazla 10 MB. Belgeyi yalnızca siz ve İK görüntüler.',
+            Class: 'text-muted'
+          )
+          footer {
+            actionbutton btnIzinBelgeKaydet (
+              Caption: 'Kaydet',
+              Action: call microflow Izin.ACT_IzinBelgesi_Kaydet(IzinBelgesi = $IzinBelgesi),
+              ButtonStyle: Primary
+            )
+            actionbutton btnIzinBelgeVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
+          }
+        }
+      }
+    }
+  }
+};
+
+-- ===================== Erisim =====================
+grant execute on microflow Izin.ACT_IzinBelgesi_Ekle to Izin.Calisan;
+grant execute on microflow Izin.ACT_IzinBelgesi_Kaydet to Izin.Calisan;
+grant execute on microflow Izin.ACT_IzinBelgesi_Indir to Izin.Calisan, Izin.IKUzmani;
+
+grant view on page Izin.IzinBelgesi_Yukle to Izin.Calisan;

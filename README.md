@@ -1,7 +1,7 @@
 # HR Portal — Employee Self-Service & HR Management (Mendix 11)
 
 ![Mendix](https://img.shields.io/badge/Mendix-11.15-0595DB)
-![Microflow tests](https://img.shields.io/badge/microflow%20tests-81-2ea44f)
+![Microflow tests](https://img.shields.io/badge/microflow%20tests-86-2ea44f)
 ![E2E](https://img.shields.io/badge/e2e-Playwright-45ba4b)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
@@ -9,7 +9,7 @@ A role-based **HR portal** for a fictional Turkish manufacturer, **Karaçam End�
 180 employees, HQ in İzmir + factory in Manisa). Employees manage their own leave, payslips, documents and
 personal-data changes; managers approve their team's leave; HR runs the whole process and reports on it.
 
-> 6 custom modules · 37 entities · 200 microflows · 51 pages · 81 automated microflow tests · 4 roles
+> 6 custom modules · 38 entities · 208 microflows · 52 pages · 86 automated microflow tests · 4 roles
 >
 > 📄 **[Case study: problem, design decisions and why](docs/CASE-STUDY.md)** · 🇹🇷 [Türkçe README](README.tr.md)
 
@@ -22,7 +22,7 @@ holidays). The documentation is in English.
 
 | Area | What it does |
 |---|---|
-| **Leave management** | Request → manager approval → HR second approval when needed; mandatory rejection reason; balance and overlap checks; weekends, public holidays and half days; statutory annual leave by seniority and age |
+| **Leave management** | Request → manager approval → HR second approval when needed; mandatory rejection reason; balance and overlap checks; weekends, public holidays and half days; statutory annual leave by seniority and age; **supporting documents required** for sick, marriage, birth and paternity leave (request cannot be submitted without one) |
 | **Team leave calendar** | Monthly heat map (person × day). Approved, half-day, pending, weekend and holiday in distinct colours. Employees only see "on leave"; leave type is visible to managers and HR only |
 | **Payslips** | HR uploads one ZIP; files are matched to employees by registry number; unmatched files are reported; employees can download only their own payslips |
 | **Document requests** | Employment certificate, salary letter, social-security statement. HR uploads the document **or the employment certificate is generated as a PDF** (Apache PDFBox, embedded font for Turkish characters) |
@@ -53,7 +53,7 @@ All screens: [`docs/ekran/`](docs/ekran/).
 | Role | Sees / does |
 |---|---|
 | **Employee** (`Calisan`) | Only their own record, leave, payslips and documents; reads and confirms announcements |
-| **Manager** (`Yonetici`) | Employee rights plus their team's leave requests and history; approves / rejects. **Cannot see the team's payslips or personnel documents** |
+| **Manager** (`Yonetici`) | Employee rights plus their team's leave requests and history; approves / rejects. **Cannot see the team's payslips, personnel documents or leave documents (e.g. medical reports)** |
 | **HR specialist** (`IKUzmani`) | All records, publishing announcements, payslip upload, document preparation, reports |
 | **System admin** | Users and settings |
 
@@ -111,7 +111,7 @@ Key decisions (details and reasoning in the [case study](docs/CASE-STUDY.md)):
 - **Targeted announcements**: XPath can't compare two attributes, so the audience is computed when the
   announcement is saved and stored as a reference set that the access rule checks.
 - **PDF with Apache PDFBox (Apache 2.0)**; AGPL libraries deliberately avoided.
-- **Audit trail**: payslip, leave and document operations are written to `DenetimKaydi`.
+- **Audit trail**: payslip, leave and document operations are written to `DenetimKaydi`, including every download of a leave document.
 
 ## Quality gates
 
@@ -121,7 +121,7 @@ Every change goes through the same gates, in this order:
 |---|---|
 | Syntax and reference check | clean |
 | `mxbuild` (docker check) | **0 errors** |
-| Microflow tests (`mxcli test`) | **81 / 81** passing |
+| Microflow tests (`mxcli test`) | **86 / 86** passing |
 | Browser end-to-end scenarios ([`e2e/`](e2e/README.md), Playwright) | all roles: leave, payslips, documents, announcements, calendar, PDF, reports |
 | Lint | 0 errors, 35 warnings (each reviewed and kept on purpose) |
 | Idempotency | running a script a second time writes nothing |
@@ -154,18 +154,20 @@ Tests: `./mxcli test tests/ -p IKPortal.mpr --local` · Browser scenarios: see [
 ## How it was built
 
 The model is written as scripts in **MDL (Mendix Definition Language)** with
-[mxcli](https://github.com/mendixlabs/mxcli) (`mdlsource/00..24_*.mdl`). Every script can be re-run safely
+[mxcli](https://github.com/mendixlabs/mxcli) (`mdlsource/00..25_*.mdl`). Every script can be re-run safely
 (idempotent) and is under version control, so each change is reviewable as text; the project still opens and can
 be edited in Studio Pro as usual. Development used an **AI-assisted workflow (Claude Code)**: I defined the
 requirements, scope and acceptance criteria ([`docs/GEREKSINIMLER.md`](docs/GEREKSINIMLER.md)), reviewed the
-results and verified them through the quality gates above.
+results and verified them through the quality gates above. Some parts I built by hand in Studio Pro: for example the
+leave-document entity, its association and its access rules (no access for managers); the scripts were then
+updated to match the model, and the microflows, pages and tests around it were written with Claude Code.
 
 ## Repository map
 
 | Path | Contents |
 |---|---|
 | `mdlsource/` | Model scripts: data model, security, microflows, pages, reports; `migrasyon/` holds one-off migrations |
-| `tests/` | Microflow unit tests (81) |
+| `tests/` | Microflow unit tests (86) |
 | `e2e/` | Playwright browser scenarios |
 | `docs/` | Case study, requirements, screenshots |
 | `IKPortal.mpr`, `mprcontents/` | The Mendix project itself |

@@ -26,6 +26,7 @@ Dört role hizmet eden tek bir web portalı:
 |---|---|
 | **Yetki sunucuda, XPath entity erişim kurallarıyla** | Mendix 11 istemcisinde bir sayfanın veri isteği yetkisiz oturumla tekrar gönderildiğinde sunucu 200 dönebiliyor. Koruyan şey sayfa erişimi değil entity erişim kuralları; bunu tarayıcıda istek tekrarlayarak doğruladım. Arayüzde gizlemek yeterli değil. |
 | **Yönetici ekibin bordrosunu göremez** | İş kuralı bu. `revoke read (...)` ile alanlar runtime yanıtında hiç gönderilmiyor (yanıt incelenerek doğrulandı). |
+| **İzin belgesi ayrı entity, yönetici göremez** | Sağlık raporu KVKK'da özel nitelikli kişisel veri. Belge ayrı bir `FileDocument` entity'si olduğu için kendi erişim kuralı var: yalnızca talep sahibi ve İK; talebi onaylasa da yönetici rolüne hiçbir hak verilmedi. Belge gerektiren türlerde belgesiz talep gönderilemez; her indirme denetim kaydına yazılır. Tarayıcıda doğrulandı: yöneticiye giden sunucu yanıtlarında dosya yok. |
 | **Hedefli duyuru: hedef kitle kaydederken hesaplanır** | XPath iki niteliği karşılaştıramıyor ve duyurudan oturumdaki çalışana yol yok; lokasyon / yaka tipi koşulu erişim kuralına yazılamıyor. Çözüm: hedef kitle kayıt anında `Duyuru_Hedef` listesine yazılır, kural bu listeye bakar. |
 | **Raporlar view entity ile** | Toplama veritabanında yapılır, microflow'da liste çekip saymak yok. OQL'de sol birleşimde alt kayıt süzülemediği ve gruplanan ifade aynı sorguda toplanamadığı için iki katmanlı görünüm (satır düzeyi → toplam) kullanıldı. |
 | **Takvim kalıcı olmayan nesnelerle** | Entity erişim kurallarına dokunmadan, çalışanın yalnızca "izinli" görmesi, yönetici ve İK'nın tür ve durumu görmesi sunucuda hesaplanır. Rol ve kapsam her çağrıda sunucuda yeniden belirlenir; istemciden gelen alana güvenilmez. |
@@ -34,7 +35,7 @@ Dört role hizmet eden tek bir web portalı:
 
 ## Kalite
 
-- **81 otomatik microflow testi** (gün hesabı, yıllık izin hakkı, bakiye, çakışma, onay akışı, bordro dağıtımı,
+- **86 otomatik microflow testi** (gün hesabı, yıllık izin hakkı, bakiye, çakışma, onay akışı, bordro dağıtımı,
   duyuru sürümleme, raporlar), hepsi geçiyor.
 - **Tarayıcı uçtan uca senaryoları** (Playwright): her rol için akışlar, yetkisiz erişimde 403, Excel dışa aktarma,
   mobil görünüm.
@@ -45,10 +46,10 @@ Dört role hizmet eden tek bir web portalı:
 | | |
 |---|---|
 | Özel modül | 6 |
-| Entity | 37 |
-| Microflow | 200 |
-| Sayfa | 51 |
-| Otomatik test | 81 |
+| Entity | 38 |
+| Microflow | 208 |
+| Sayfa | 52 |
+| Otomatik test | 86 |
 | Rol | 4 |
 
 ## Sınırlar

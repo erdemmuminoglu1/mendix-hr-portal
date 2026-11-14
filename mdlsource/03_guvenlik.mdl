@@ -125,6 +125,13 @@ grant read *, write (RetGerekcesi) on entity "Izin"."IzinTalebi" to "Izin"."Yone
   where [Izin.IzinTalebi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Yonetici/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
 grant delete, read *, write (RetGerekcesi) on entity "Izin"."IzinTalebi" to "Izin"."IKUzmani";
 
+-- Izin belgesi (rapor, nikah cuzdani vb.; KVKK: saglik raporu ozel nitelikli kisisel veri):
+-- talep sahibi kendi talebine ekler/siler; IK yalnizca okur/indirir; Yonetici rolune HICBIR hak verilmez
+-- (yonetici kendi izninin belgesini Calisan rolundeki XPath'ten gorur).
+grant create, delete, read *, write (Name, Contents, Size, DeleteAfterDownload, IzinBelgesi_IzinTalebi) on entity "Izin"."IzinBelgesi" to "Izin"."Calisan"
+  where [Izin.IzinBelgesi_IzinTalebi/Izin.IzinTalebi/Izin.IzinTalebi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];
+grant read * on entity "Izin"."IzinBelgesi" to "Izin"."IKUzmani";
+
 -- ===================== Bordro erisim kurallari =====================
 grant read * on entity "Bordro"."Bordro" to "Bordro"."Calisan"
   where [Bordro.Bordro_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'];

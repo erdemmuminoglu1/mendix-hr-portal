@@ -413,7 +413,8 @@ begin
 end;
 
 /**
- * Gonderim dogrulamasinin tamami (VAL_Izin_Alanlar, VAL_Izin_Cakisma, VAL_Izin_GunVeBakiye sirasiyla).
+ * Gonderim dogrulamasinin tamami (VAL_Izin_Alanlar, VAL_Izin_Belge [25_izin_belge.mdl], VAL_Izin_Cakisma,
+ * VAL_Izin_GunVeBakiye sirasiyla).
  * @param $IzinTalebi Talep
  * @returns true ise talep gonderilebilir
  */
@@ -425,6 +426,10 @@ folder 'Dogrulama'
 begin
   $AlanlarGecerli = call microflow Izin.VAL_Izin_Alanlar(IzinTalebi = $IzinTalebi);
   if not($AlanlarGecerli) then
+    return false;
+  end if;
+  $BelgeGecerli = call microflow Izin.VAL_Izin_Belge(IzinTalebi = $IzinTalebi);
+  if not($BelgeGecerli) then
     return false;
   end if;
   $CakismaYok = call microflow Izin.VAL_Izin_Cakisma(IzinTalebi = $IzinTalebi);
