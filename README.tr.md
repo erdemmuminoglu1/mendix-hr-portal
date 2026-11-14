@@ -23,6 +23,11 @@ yöneticiler ekiplerinin izinlerini onaylar; İK uzmanları tüm süreci tek yer
 | **Güvenlik ve denetim** | 4 rol, XPath entity erişim kuralları, alan düzeyinde yetki, denetim kaydı |
 | **PDF izin formu** | Onaylı izin talebi için indirilebilir PDF form |
 
+**Aynı raporlu izin talebi, iki rol:** yönetici talebi onaylar ama sağlık raporunu göremez (KVKK: özel nitelikli
+veri); İK raporu görür ve indirir, her indirme denetim kaydına yazılır.
+
+![Yönetici sağlık raporunu göremez, İK görür](docs/ekran/izin_belge.gif)
+
 ## Ekran görüntüleri
 
 | Çalışan: ana sayfa | Ekip izin takvimi (İK) |

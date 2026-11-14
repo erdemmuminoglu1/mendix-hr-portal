@@ -274,6 +274,50 @@ begin
 end;
 
 /**
+ * Vitrin: talebe ornek PDF belge ekler (SUB_VitrinIzinBelgeleri'nden, talep basina).
+ * @param $T Belge gerektiren turde gonderilmis talep
+ */
+create or modify microflow Ortak.SUB_VitrinIzinBelgesi (
+  $T: Izin.IzinTalebi
+)
+folder 'DemoVeri'
+begin
+  retrieve $Sahip from $T/Izin.IzinTalebi_Calisan;
+  retrieve $Tur from $T/Izin.IzinTalebi_IzinTuru;
+  $Belge = create Izin.IzinBelgesi (Izin.IzinBelgesi_IzinTalebi = $T);
+  $Olusturuldu = call java action Ortak.JA_PdfOlustur(
+    Belge = $Belge,
+    DosyaAdi = 'Ornek_Belge_' + $Sahip/SicilNo + '.pdf',
+    SirketAdi = @Ortak.SirketAdi,
+    Baslik = 'ÖRNEK BELGE',
+    Icerik = '## ' + $Tur/Ad + '
+|Çalışan|' + $Sahip/Ad + ' ' + $Sahip/Soyad + '
+|Sicil no|' + $Sahip/SicilNo + '
+|Tarih|' + formatDateTimeUTC($T/Baslangic, 'dd.MM.yyyy') + ' – ' + formatDateTimeUTC($T/Bitis, 'dd.MM.yyyy') + '
+---
+Bu belge demo verisidir; gerçek bir rapor ya da resmi belge değildir.',
+    Altbilgi = 'İK Portalı demo verisi'
+  ) on error without rollback begin
+    log warning node 'DemoVeri' 'Örnek izin belgesi oluşturulamadı: {1}' with ({1} = $latestError/Message);
+  end error;
+end;
+
+/**
+ * Vitrin: belge gerektiren turdeki (raporlu, evlilik, dogum, babalik) gonderilmis izin taleplerine ornek bir PDF
+ * belge ekler; boylece vitrin verisi de "belgesiz gonderilemez" kuralina uyar ve IK detayda indirilebilir belge gorur.
+ */
+create or modify microflow Ortak.SUB_VitrinIzinBelgeleri ()
+folder 'DemoVeri'
+begin
+  retrieve $Talepler from Izin.IzinTalebi
+    where [Izin.IzinTalebi_IzinTuru/Izin.IzinTuru/BelgeGerekli = true and Durum != 'Taslak'];
+  loop $T in $Talepler
+  begin
+    call microflow Ortak.SUB_VitrinIzinBelgesi(T = $T);
+  end loop;
+end;
+
+/**
  * Vitrin verisini yukler (sabit true ve izin talebi yoksa). Cagri: Ortak.ASU_Baslangic, demo veriden sonra.
  */
 create or modify microflow Ortak.SUB_VitrinVeri ()
@@ -289,6 +333,7 @@ begin
   end if;
   log info node 'DemoVeri' 'Vitrin verisi yükleniyor...';
   call microflow Ortak.SUB_VitrinIzinler();
+  call microflow Ortak.SUB_VitrinIzinBelgeleri();
   call microflow Ortak.SUB_VitrinDuyurular();
   call microflow Ortak.SUB_VitrinBelgeler();
   call microflow Ortak.SUB_VitrinBakiyeler();

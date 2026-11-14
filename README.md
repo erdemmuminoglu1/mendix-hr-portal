@@ -31,6 +31,11 @@ holidays). The documentation is in English.
 | **Security & audit** | 4 roles, XPath entity access rules, attribute-level permissions, audit log |
 | **PDF leave form** | Downloadable form for approved leave requests |
 
+**Same sick-leave request, two roles:** the manager approves it but cannot see the medical report (special-category
+data under KVKK); HR sees and downloads it, and every download is audited.
+
+![Manager cannot see the medical report, HR can](docs/ekran/izin_belge.gif)
+
 ## Screenshots
 
 | Employee: home | Team leave calendar (HR) |

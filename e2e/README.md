@@ -40,6 +40,6 @@ concurrent sessions.
 | `pdf/` | PDF leave form for approved requests, auto-generated employment certificate; PDF text is checked with PyMuPDF | any |
 | `rapor/` | HR reports and filters; employees and managers get 403 when opening report pages directly | any |
 | `menu/` | Sidebar sub-menu colours in light/dark and collapsed/expanded modes; pop-out panel closes after navigation | any |
-| `vitrin/` | Not a test: produces the README screenshots (`docs/ekran/`) and walkthrough videos | any |
+| `vitrin/` | Not a test: produces the README screenshots (`docs/ekran/`) and walkthrough videos; `hikaye_video.py` records the sick-leave story video (`docs/video/hikaye.mp4`, needs ffmpeg) | clean, with `--constant Ortak.VitrinVeriYukle=true` |
 
 Shared helpers (login, navigation, browser setup) live in `izin/ortak.py`.
