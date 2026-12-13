@@ -102,7 +102,7 @@ with sync_playwright() as p:
 
     # ---------- B) Onaylanmamis talepte buton yok ----------
     git(calisan, "izinlerim")
-    diger = satirlar(calisan, "dgTaleplerim").filter(has_text=re.compile("Bekliyor|Yönetici Onayladı|Reddedildi|İptal|Taslak"))
+    diger = satirlar(calisan, "dgTaleplerim").filter(has_text=re.compile("Bekliyor|İK Onayında|Reddedildi|İptal|Taslak"))
     if diger.count() > 0:
         diger.first.locator(".mx-name-lbDetay").click()
         calisan.wait_for_selector(".mx-name-dvDetay", timeout=15000)

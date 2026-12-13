@@ -86,5 +86,12 @@ kütüphanesiyle (Apache PDFBox), AGPL (iText) kullanılmaz; e-posta bildirimi k
 ### İzin belgesi (KVKK)
 - Belge gerektiren izin türlerinde (IzinTuru.BelgeGerekli: raporlu, evlilik, doğum, babalık) belge eklenmeden talep
   gönderilemez.
-- Belge sağlık verisi içerebilir: çalışan kendi belgesini, İK tüm belgeleri görür; yönetici talebi onaylar ama
-  belgeye erişemez (entity erişim kuralı). Her İK indirmesi denetim kaydına yazılır.
+- Belge sağlık verisi içerebilir: çalışan kendi belgesini, İK tüm belgeleri görür; yönetici belgeye erişemez (entity
+  erişim kuralı), yalnızca kaç belge eklendiğini görür. Her İK indirmesi denetim kaydına yazılır.
+
+### Yasal izinler
+- Raporlu, ölüm, evlilik, doğum ve babalık izinleri yasal haktır, yöneticinin takdirine bağlı değildir
+  (IzinTuru.YoneticiOnayiGerekmez). Talep yönetici onayını atlar, doğrudan İK onayına gider; yönetici talebi "Ekibimin
+  İK onayındaki talepleri" listesinde görür ama onaylayamaz / reddedemez.
+- Ölüm izni geçmiş tarihli girilebilir (olay ani olduğu için çalışan izni çoğu zaman sonradan girer).
+- "Yönetici Onayladı" durumu "İK Onayında" olarak gösterilir (yönetici onayladıysa da, adım atlandıysa da talep İK'dadır).

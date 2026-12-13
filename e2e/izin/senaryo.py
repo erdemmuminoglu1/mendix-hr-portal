@@ -3,11 +3,25 @@ A) calisan1 3 gunluk yillik izin -> yonetici1 onayi -> bakiyede kullanilan 3
 B) calisan1 ucretsiz izin -> yonetici1 onayi (IK'ya duser) -> ik1 onayi
 C) dogrulama mesaji (bitis < baslangic), ret gerekcesi zorunlulugu ve ret
 D) menuler ve calisan1'in baskasinin talebini gorememesi
-E) belge gerektiren izin (Raporlu): belgesiz gonderilemez, belgeyle gider; yonetici1 belgeyi goremez
-   (sunucu yanitlarinda da yok); ik1 indirir ve denetim kaydi olusur. (Yillik izin belgesiz gider: A.)
+E) belge gerektiren izin (Raporlu): belgesiz gonderilemez, belgeyle gider. Yasal izin: yoneticiyi atlar, dogrudan
+   IK onayina duser; yonetici1 talebi bilgi listesinde gorur, onaylayamaz/reddedemez, belgeyi goremez (sunucu
+   yanitlarinda da yok), yalnizca eklendigini gorur; ik1 indirir (denetim kaydi) ve onaylar. (Yillik izin: A.)
+Tarihler bugune gore hesaplanir (gecmis tarihli talep reddedilir): yarindan sonraki is gunleri, ayni yil icinde.
+Yil sonuna 3 haftadan az kala calistirilirsa A'nin bakiye kontrolu (bu yil) tutmaz; o zaman yeni yilda calistirin.
 """
-import sys, re, os
+import sys, re, os, datetime
 from ortak import *
+
+def _is_gunleri(adet):
+    g, gunler = datetime.date.today() + datetime.timedelta(days=1), []
+    while len(gunler) < adet:
+        g += datetime.timedelta(days=1)
+        if g.weekday() < 5:
+            gunler.append(g)
+    return [x.strftime("%d.%m.%Y") for x in gunler]
+
+# A: 3 is gunu, B: 2, C: 1, D: 2, E: 2 (hafta ici; aralarinda hafta sonu olabilir, gun hesabi hafta sonunu saymaz)
+G = _is_gunleri(10)
 
 SONUC = []
 
@@ -78,7 +92,7 @@ with sync_playwright() as p:
             "Onay bekleyenler" in m_i and "İzin yönetimi" in m_i, m_i.replace("\n", ", "))
 
     # ---------- C1) Dogrulama: bitis < baslangic ----------
-    talep_olustur(calisan, "Yıllık İzin", "18.11.2026", "16.11.2026", "ters tarih")
+    talep_olustur(calisan, "Yıllık İzin", G[2], G[0], "ters tarih")
     hata = calisan.locator(".mx-name-dpBitis .alert, .mx-name-dpBitis .mx-validation-message").first
     hata.wait_for(timeout=10000)
     kontrol("Bitis < baslangic: alan bazli Turkce mesaj", "Bitiş tarihi başlangıç tarihinden önce olamaz" in hata.inner_text(), hata.inner_text())
@@ -87,7 +101,7 @@ with sync_playwright() as p:
     calisan.wait_for_load_state("networkidle")
 
     # ---------- A) 3 gunluk yillik izin ----------
-    talep_olustur(calisan, "Yıllık İzin", "16.11.2026", "18.11.2026", "A senaryosu")
+    talep_olustur(calisan, "Yıllık İzin", G[0], G[2], "A senaryosu")
     m = mesaj_kapat(calisan)
     kontrol("A: gonderim mesaji", "yöneticinizin onayına" in m, m)
     git(calisan, "izinlerim")
@@ -118,7 +132,7 @@ with sync_playwright() as p:
     ekran(calisan, "a4_izinlerim_onaylandi")
 
     # ---------- B) Ucretsiz izin: yonetici -> IK ----------
-    talep_olustur(calisan, "Ücretsiz İzin", "23.11.2026", "24.11.2026", "B senaryosu")
+    talep_olustur(calisan, "Ücretsiz İzin", G[3], G[4], "B senaryosu")
     m = mesaj_kapat(calisan)
     kontrol("B: gonderim mesaji", "yöneticinizin onayına" in m, m)
     git(yonetici, "izin-onay")
@@ -146,7 +160,7 @@ with sync_playwright() as p:
     kontrol("B: ucretsiz izin yillik bakiyeyi etkilemedi (kullanilan 3)", kart(calisan, "txtKullanilan") == "3 gün", kart(calisan, "txtKullanilan"))
 
     # ---------- C2) Ret: gerekce zorunlu ----------
-    talep_olustur(calisan, "Mazeret İzni", "26.11.2026", "26.11.2026", "C senaryosu")
+    talep_olustur(calisan, "Mazeret İzni", G[5], G[5], "C senaryosu")
     mesaj_kapat(calisan)
     git(yonetici, "izin-onay")
     yonetici.locator(".mx-name-dgEkip [role=row]").filter(has_text="Mazeret").first.locator(".mx-name-lbEkipDetay").click()
@@ -172,12 +186,12 @@ with sync_playwright() as p:
 
     # ---------- D) calisan1 baskasinin talebini goremez ----------
     # yonetici1 (Ali Yildiz) kendi adina bir talep olusturur
-    talep_olustur(yonetici, "Yıllık İzin", "07.12.2026", "08.12.2026", "Ali'nin talebi")
+    talep_olustur(yonetici, "Yıllık İzin", G[6], G[7], "Ali'nin talebi")
     m = mesaj_kapat(yonetici)
     git(calisan, "izinlerim")
     satirlar = calisan.locator(".mx-name-dgTaleplerim [role=row]").all_inner_texts()
     kontrol("D: calisan1 listesinde Ali'nin talebi yok (yalniz kendi 3 talebi)",
-            not any("Ali'nin" in r or "12/7" in r or "07.12.2026" in r for r in satirlar) and len(satirlar) - 1 == 3,
+            not any("Ali'nin" in r or G[6] in r for r in satirlar) and len(satirlar) - 1 == 3,
             f"{len(satirlar) - 1} satir")
     # Sunucu tarafi: IK'ya ozel gridin veri istegini calisan1 oturumuyla tekrar gonder
     from sunucu_kontrol import ik_grid_op, tekrar_gonder, ozet
@@ -221,7 +235,7 @@ with sync_playwright() as p:
     with open(belge_yolu, "wb") as f:
         f.write(b"%PDF-1.4 1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj "
                 b"trailer<</Root 1 0 R>> %%EOF")
-    talep_olustur(calisan, "Raporlu İzin", "14.12.2026", "15.12.2026", "E senaryosu")
+    talep_olustur(calisan, "Raporlu İzin", G[8], G[9], "E senaryosu")
     hata = calisan.locator(".mx-name-cbTur .alert, .mx-name-cbTur .mx-validation-message").first
     hata.wait_for(timeout=10000)
     kontrol("E: Raporlu izin belgesiz gonderilemez", "belge eklemelisiniz" in hata.inner_text(), hata.inner_text())
@@ -237,22 +251,33 @@ with sync_playwright() as p:
     ekran(calisan, "e2_belge_eklendi")
     calisan.locator(".mx-name-btnGonder").click()
     m = mesaj_kapat(calisan)
-    kontrol("E: belgeyle gonderildi", "yöneticinizin onayına" in m, m)
+    kontrol("E: yasal izin dogrudan IK onayina gitti", "doğrudan İK onayına" in m and "yasal" in m, m)
 
-    # yonetici1: detayda belge listesi bos; sayfanin sunucu yanitlarinda dosya adi yok
+    # yonetici1: onay listesinde yok; bilgi listesinde (IK onayinda) var; detayda karar butonu ve belge yok,
+    # yalnizca kac belge eklendigi; sayfanin sunucu yanitlarinda dosya adi yok
     yanitlar = []
     yonetici.on("response", lambda r: "/xas/" in r.url and yanitlar.append(r))
     git(yonetici, "izin-onay")
-    yonetici.locator(".mx-name-dgEkip [role=row]").filter(has_text="Raporlu").first.locator(".mx-name-lbEkipDetay").click()
-    yonetici.wait_for_selector(".mx-name-lvDetayBelgeler", timeout=15000)
+    kontrol("E: yonetici1 onay listesinde raporlu talep yok",
+            yonetici.locator(".mx-name-dgEkip [role=row]").filter(has_text="Raporlu").count() == 0)
+    kart_ik = yonetici.locator(".mx-name-lvEkipIK .mx-name-ctnEkipIKKart").filter(has_text="Raporlu")
+    kontrol("E: yonetici1 IK onayindaki talepler listesinde raporlu talep", kart_ik.count() == 1, str(kart_ik.count()))
+    ekran(yonetici, "e3a_onay_bekleyenler_yonetici")
+    kart_ik.first.click()
+    yonetici.wait_for_selector(".mx-name-txtDetayBelgeYonetici", timeout=15000)
     yonetici.wait_for_load_state("networkidle")
+    kontrol("E: yonetici1 detayda Onayla / Reddet yok",
+            yonetici.locator(".mx-name-btnYoneticiOnayla").count() == 0 and yonetici.locator(".mx-name-btnReddet").count() == 0)
+    nt = yonetici.locator(".mx-name-txtDetayBelgeYonetici").inner_text()
+    kontrol("E: yonetici1 belgenin eklendigini gorur (1 belge, yalnizca IK)", "1 belge eklendi" in nt and "İK" in nt, nt)
     metinler = []
     for r in yanitlar:
         try:
             metinler.append(r.text())
         except Exception:
             pass
-    kontrol("E: yonetici1 detayda belge goremez (liste bos)", yonetici.locator(".mx-name-txtDetayBelgeAd").count() == 0)
+    kontrol("E: yonetici1 detayda belge goremez (liste yok)",
+            yonetici.locator(".mx-name-txtDetayBelgeAd").count() == 0 and yonetici.locator(".mx-name-lvDetayBelgeler").count() == 0)
     kontrol("E: yonetici1'e giden sunucu yanitlarinda belge yok", not any("rapor_e2e" in t for t in metinler), f"{len(metinler)} yanit")
     ekran(yonetici, "e3_detay_yonetici_belgesiz")
 
@@ -274,6 +299,9 @@ with sync_playwright() as p:
     dl.save_as(yol)
     kontrol("E: ik1 belgeyi indirir", dl.suggested_filename == "rapor_e2e.pdf" and open(yol, "rb").read(5) == b"%PDF-", dl.suggested_filename)
     ekran(ik, "e4_detay_ik")
+    ik.locator(".mx-name-btnIKOnayla").click()
+    m = mesaj_kapat(ik)
+    kontrol("E: ik1 raporlu izni onaylar", m.strip().startswith("Talep onaylandı"), m)
     git(ik, "denetim-kayitlari")
     ik.wait_for_selector(".mx-name-dgDenetim [role=gridcell]", timeout=15000)
     dn = ik.locator(".mx-name-dgDenetim").inner_text()

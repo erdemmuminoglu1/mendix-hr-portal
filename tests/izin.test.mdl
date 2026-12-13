@@ -3,6 +3,7 @@
  * SUB_Izin_GunHesapla: hafta sonu, resmi tatil, arife yarim gun, tek gun yarim gun.
  * SUB_Izin_HakEdilen / SUB_Bakiye_Hesapla: 1 yildan az, 4/7/16 yil kidem, 17 ve 52 yas.
  * VAL_Izin_Belge: belge gerektiren turde belge zorunlu; IzinBelgesi talep silinince silinir (cascade).
+ * SUB_Izin_Gonder / SUB_Izin_YasalTurGecisi: yasal izin turlerinde yonetici adimi atlanir, talep IK onayina gider.
  * Her test kendi verisini olusturur; varsayilan @cleanup rollback ile geri alinir.
  * 2031 tarihleri demo resmi tatillerle (2026) cakismasin diye secildi. 2031-01-06 Pazartesi.
  */
@@ -301,4 +302,62 @@ $Belge = create Izin.IzinBelgesi (Name = 'silinecek.pdf', Izin.IzinBelgesi_IzinT
 commit $Belge;
 delete $Talep;
 retrieve $Kalan from Izin.IzinBelgesi where [Name = 'silinecek.pdf'] first;
+/
+
+-- ===================== SUB_Izin_Gonder: yasal izin =====================
+
+/**
+ * @test Yasal izin (raporlu): yoneticisi olan calisanin talebi yoneticiyi atlar, dogrudan IK onayina gider
+ * @expect not($YoneticiOnayina) and $Talep/Durum = Ortak.TalepDurumu.YoneticiOnayladi
+ */
+$Yonetici = create IK_Temel.Calisan (SicilNo = 'TSTYSL1', Ad = 'Test', Soyad = 'Yonetici', Aktif = true);
+commit $Yonetici;
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTYSL2', Ad = 'Test', Soyad = 'Calisan', Aktif = true, IK_Temel.Calisan_Yonetici = $Yonetici);
+commit $Calisan;
+$Rapor = create Izin.IzinTuru (Ad = 'Test raporlu', BelgeGerekli = true, IKOnayiGerekli = true, YoneticiOnayiGerekmez = true);
+commit $Rapor;
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2031, 1, 6), Bitis = dateTimeUTC(2031, 1, 7), YarimGun = false, Durum = Ortak.TalepDurumu.Taslak, Izin.IzinTalebi_IzinTuru = $Rapor, Izin.IzinTalebi_Calisan = $Calisan);
+commit $Talep;
+$YoneticiOnayina = call microflow Izin.SUB_Izin_Gonder(IzinTalebi = $Talep);
+/
+
+/**
+ * @test Yasal olmayan tur (mazeret): yoneticisi olan calisanin talebi yonetici onayina gider
+ * @expect $YoneticiOnayina and $Talep/Durum = Ortak.TalepDurumu.Bekliyor
+ */
+$Yonetici = create IK_Temel.Calisan (SicilNo = 'TSTYSL3', Ad = 'Test', Soyad = 'Yonetici', Aktif = true);
+commit $Yonetici;
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTYSL4', Ad = 'Test', Soyad = 'Calisan', Aktif = true, IK_Temel.Calisan_Yonetici = $Yonetici);
+commit $Calisan;
+$Mazeret = create Izin.IzinTuru (Ad = 'Test mazeret', YoneticiOnayiGerekmez = false);
+commit $Mazeret;
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2031, 1, 6), Bitis = dateTimeUTC(2031, 1, 6), YarimGun = false, Durum = Ortak.TalepDurumu.Taslak, Izin.IzinTalebi_IzinTuru = $Mazeret, Izin.IzinTalebi_Calisan = $Calisan);
+commit $Talep;
+$YoneticiOnayina = call microflow Izin.SUB_Izin_Gonder(IzinTalebi = $Talep);
+/
+
+/**
+ * @test Yasal tur gecisi: isaretsiz veritabaninda bes yasal turu isaretler, olum izni gecmis tarihli olur, yonetici
+ * onayi bekleyen raporlu talep IK onayina tasinir; mazeret izni isaretlenmez
+ * @expect $RaporSonra/YoneticiOnayiGerekmez and $OlumSonra/YoneticiOnayiGerekmez and $OlumSonra/GecmisTarihliOlabilir and $Evlilik/YoneticiOnayiGerekmez and not($Mazeret/YoneticiOnayiGerekmez) and $TalepSonra/Durum = Ortak.TalepDurumu.YoneticiOnayladi
+ */
+retrieve $Tumu from Izin.IzinTuru;
+loop $T in $Tumu begin
+  change $T (YoneticiOnayiGerekmez = false);
+end loop;
+commit $Tumu;
+retrieve $Olum from Izin.IzinTuru where [Ad = 'Ölüm İzni'] first;
+change $Olum (GecmisTarihliOlabilir = false);
+commit $Olum;
+retrieve $Rapor from Izin.IzinTuru where [Ad = 'Raporlu İzin'] first;
+$Calisan = create IK_Temel.Calisan (SicilNo = 'TSTYSL5', Ad = 'Test', Soyad = 'Eski', Aktif = true);
+commit $Calisan;
+$Talep = create Izin.IzinTalebi (Baslangic = dateTimeUTC(2031, 1, 6), Bitis = dateTimeUTC(2031, 1, 7), YarimGun = false, Durum = Ortak.TalepDurumu.Bekliyor, Izin.IzinTalebi_IzinTuru = $Rapor, Izin.IzinTalebi_Calisan = $Calisan);
+commit $Talep;
+call microflow Izin.SUB_Izin_YasalTurGecisi();
+retrieve $RaporSonra from Izin.IzinTuru where [Ad = 'Raporlu İzin'] first;
+retrieve $OlumSonra from Izin.IzinTuru where [Ad = 'Ölüm İzni'] first;
+retrieve $Evlilik from Izin.IzinTuru where [Ad = 'Evlilik İzni'] first;
+retrieve $Mazeret from Izin.IzinTuru where [Ad = 'Mazeret İzni'] first;
+retrieve $TalepSonra from Izin.IzinTalebi where [Izin.IzinTalebi_Calisan/IK_Temel.Calisan/SicilNo = 'TSTYSL5'] first;
 /

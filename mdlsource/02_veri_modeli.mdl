@@ -5,7 +5,8 @@ mdl 1;
 create or modify enumeration "Ortak"."TalepDurumu" (
   "Taslak" 'Taslak',
   "Bekliyor" 'Bekliyor',
-  "YoneticiOnayladi" 'Yönetici Onayladı',
+  /** Yonetici onayladi ya da yonetici adimi atlandi (yasal izin, yoneticisi olmayan calisan): talep IK onayinda. */
+  "YoneticiOnayladi" 'İK Onayında',
   "Onaylandi" 'Onaylandı',
   "Reddedildi" 'Reddedildi',
   "IptalEdildi" 'İptal Edildi'
@@ -135,7 +136,12 @@ create or modify persistent entity "Izin"."IzinTuru" (
   "IKOnayiGerekli": Boolean default false,
   "MaksGun": Integer,
   /** True ise talep gecmis tarihli olabilir (raporlu izin) */
-  "GecmisTarihliOlabilir": Boolean default false
+  "GecmisTarihliOlabilir": Boolean default false,
+  /**
+   * True ise yasal izin (raporlu, olum, evlilik, dogum, babalik): yoneticinin takdirine bagli degildir. Talep
+   * yonetici onayini atlar, dogrudan IK onayina gider; yonetici talebi gorur ama onaylayamaz / reddedemez.
+   */
+  "YoneticiOnayiGerekmez": Boolean default false
 );
 
 create or modify persistent entity "Izin"."IzinTalebi" (

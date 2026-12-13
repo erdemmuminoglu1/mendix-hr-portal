@@ -4,7 +4,7 @@ Kurgusal şirket **Karaçam Endüstri A.Ş.** (alüminyum profil üretimi, İzmi
 rol bazlı bir **İK portalı**. Çalışanlar izin, bordro, belge ve bilgi değişikliği taleplerini kendileri yönetir;
 yöneticiler ekiplerinin izinlerini onaylar; İK uzmanları tüm süreci tek yerden yürütür ve raporlar.
 
-> Mendix 11.15 · Türkçe arayüz · 6 özel modül · 38 entity · 208 microflow · 52 sayfa · 86 otomatik microflow testi
+> Mendix 11.15 · Türkçe arayüz · 6 özel modül · 38 entity · 209 microflow · 52 sayfa · 89 otomatik microflow testi
 >
 > 📄 **[Vaka çalışması: sorun, tasarım kararları ve gerekçeleri](docs/VAKA-CALISMASI.md)** · 🇬🇧 [English README](README.md)
 
@@ -14,7 +14,7 @@ yöneticiler ekiplerinin izinlerini onaylar; İK uzmanları tüm süreci tek yer
 
 | Alan | Neler var |
 |---|---|
-| **İzin yönetimi** | Talep → yönetici onayı → (gerekirse) İK ikinci onayı akışı; ret gerekçesi zorunlu; bakiye ve çakışma denetimi; hafta sonu / resmi tatil / yarım gün hesabı; kıdeme ve yaşa göre yasal yıllık izin hakkı; raporlu, evlilik, doğum ve babalık izninde **belge zorunlu** (belgesiz talep gönderilemez) |
+| **İzin yönetimi** | Talep → yönetici onayı → (gerekirse) İK ikinci onayı akışı; **yasal izinler (raporlu, ölüm, evlilik, doğum, babalık) yöneticinin takdirine bağlı değil, doğrudan İK onayına gider**; ret gerekçesi zorunlu; bakiye ve çakışma denetimi; hafta sonu / resmi tatil / yarım gün hesabı; kıdeme ve yaşa göre yasal yıllık izin hakkı; raporlu, evlilik, doğum ve babalık izninde **belge zorunlu** (belgesiz talep gönderilemez) |
 | **Ekip izin takvimi** | Aylık ısı haritası: kişi × gün. Onaylı, yarım gün, onay bekleyen, hafta sonu, resmi tatil ayrı renk. Çalışan yalnızca "izinli" görür; izin türünü yalnızca yönetici ve İK görür |
 | **Bordro** | İK toplu ZIP yükler, dosyalar sicil numarasına göre çalışanlara dağıtılır; hatalı dosyalar yükleme sonucunda raporlanır; çalışan yalnızca kendi bordrosunu indirir |
 | **Belge talepleri** | Çalışma belgesi, maaş yazısı, SGK dökümü. İK belgeyi yükler **ya da çalışma belgesini otomatik PDF üretir** (Apache PDFBox, Türkçe karakterli gömülü yazı tipi) |
@@ -23,8 +23,9 @@ yöneticiler ekiplerinin izinlerini onaylar; İK uzmanları tüm süreci tek yer
 | **Güvenlik ve denetim** | 4 rol, XPath entity erişim kuralları, alan düzeyinde yetki, denetim kaydı |
 | **PDF izin formu** | Onaylı izin talebi için indirilebilir PDF form |
 
-**Aynı raporlu izin talebi, iki rol:** yönetici talebi onaylar ama sağlık raporunu göremez (KVKK: özel nitelikli
-veri); İK raporu görür ve indirir, her indirme denetim kaydına yazılır.
+**Aynı raporlu izin talebi, iki rol:** raporlu izin yasal bir hak olduğu için talep yöneticiyi atlayıp doğrudan İK'ya
+gider. Yönetici talebi görür ama onaylayamaz, reddedemez ve sağlık raporunu göremez (KVKK: özel nitelikli veri), yalnızca
+rapor eklendiğini görür; İK raporu görür ve indirir, her indirme denetim kaydına yazılır.
 
 ![Yönetici sağlık raporunu göremez, İK görür](docs/ekran/izin_belge.gif)
 
@@ -82,9 +83,9 @@ Projede her değişiklik aynı sırayla şu kapılardan geçer:
 |---|---|
 | Sözdizimi ve referans denetimi | temiz |
 | `mxbuild` (docker check) | **0 hata** |
-| Microflow testleri (`mxcli test`) | **86/86** geçiyor |
+| Microflow testleri (`mxcli test`) | **89/89** geçiyor |
 | Tarayıcı uçtan uca senaryoları (Playwright, `e2e/`) | İK raporları 20/20, izin, bordro, belge, duyuru, takvim, PDF |
-| Lint (`mxcli lint`) | 0 hata, 0 uyarı (26 bilgi notu: bilinçli satır bazlı erişim) |
+| Lint (`mxcli lint`) | 0 hata, 0 uyarı (27 bilgi notu: bilinçli satır bazlı erişim) |
 | İdempotans | script'ler ikinci çalıştırmada hiçbir şey yazmaz |
 
 ## Çalıştırma
@@ -126,7 +127,7 @@ her script yeniden çalıştırılabilir (idempotent) ve proje Studio Pro ile a�
 | Yol | İçerik |
 |---|---|
 | `mdlsource/` | Model script'leri (veri modeli, güvenlik, microflow'lar, sayfalar, raporlar) |
-| `tests/` | Microflow testleri (86) |
+| `tests/` | Microflow testleri (89) |
 | `e2e/` | Playwright tarayıcı senaryoları ve ekran görüntüleri |
 | `docs/` | Ekran görüntüleri, vaka çalışması, gereksinimler |
 | `docs/GEREKSINIMLER.md` | Gereksinimler: roller, veri modeli, kapsam |

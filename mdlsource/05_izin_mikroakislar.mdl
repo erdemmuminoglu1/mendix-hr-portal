@@ -475,8 +475,9 @@ begin
 end;
 
 /**
- * Dogrulanmis talebi onaya gonderir: GunSayisi, TalepTarihi = simdi; Durum = Bekliyor,
- * calisanin yoneticisi yoksa YoneticiOnayladi (dogrudan IK onayina duser).
+ * Dogrulanmis talebi onaya gonderir: GunSayisi, TalepTarihi = simdi; Durum = Bekliyor. Calisanin yoneticisi yoksa
+ * ya da izin turu yasal izinse (IzinTuru.YoneticiOnayiGerekmez: raporlu, olum, evlilik, dogum, babalik) Durum =
+ * YoneticiOnayladi: yonetici adimi atlanir, talep dogrudan IK onayina duser.
  * @param $IzinTalebi Dogrulanmis talep
  * @returns true ise yonetici onayina, false ise dogrudan IK onayina gitti
  */
@@ -489,7 +490,9 @@ begin
   $GunSayisi = call microflow Izin.SUB_Izin_GunHesapla(IzinTalebi = $IzinTalebi);
   retrieve $Calisan from $IzinTalebi/Izin.IzinTalebi_Calisan;
   retrieve $Yonetici from $Calisan/IK_Temel.Calisan_Yonetici;
-  if $Yonetici = empty then
+  retrieve $Tur from $IzinTalebi/Izin.IzinTalebi_IzinTuru;
+  declare $YasalIzin Boolean = $Tur != empty and $Tur/YoneticiOnayiGerekmez;
+  if $Yonetici = empty or $YasalIzin then
     change $IzinTalebi (GunSayisi = $GunSayisi, TalepTarihi = [%CurrentDateTime%], Durum = Ortak.TalepDurumu.YoneticiOnayladi) commit;
     return false;
   end if;
@@ -651,6 +654,11 @@ begin
   close page;
   if $YoneticiOnayina then
     show message 'İzin talebiniz yöneticinizin onayına gönderildi.' type Information;
+    return;
+  end if;
+  retrieve $Tur from $IzinTalebi/Izin.IzinTalebi_IzinTuru;
+  if $Tur != empty and $Tur/YoneticiOnayiGerekmez then
+    show message 'İzin talebiniz doğrudan İK onayına iletildi. Bu izin yasal bir hak olduğu için yönetici onayı gerekmez; yöneticiniz talebi bilgi olarak görür.' type Information;
   else
     show message 'İzin talebiniz gönderildi. Tanımlı yöneticiniz olmadığı için doğrudan İK onayına iletildi.' type Information;
   end if;
@@ -758,6 +766,41 @@ begin
   end if;
   call microflow Izin.SUB_Izin_Iptal(IzinTalebi = $IzinTalebi);
   show message 'Talep iptal edildi.' type Information;
+end;
+
+-- ===================== Gecis =====================
+
+/**
+ * Yasal izin turleri gecisi (after-startup, ASU_Baslangic): YoneticiOnayiGerekmez alani eklenmeden once olusmus
+ * veritabanlarinda raporlu, evlilik, dogum, babalik ve olum izinlerini isaretler (IK onayi gerekli; olum izni gecmis
+ * tarihli girilebilir) ve bu turlerde yonetici onayi bekleyen talepleri IK onayina tasir. Herhangi bir tur zaten
+ * isaretliyse hicbir sey yapmaz (yeni veritabaninda demo veri isaretli olusturur; IK'nin sonraki ayarlari ezilmez).
+ */
+create or modify microflow "Izin"."SUB_Izin_YasalTurGecisi" ()
+folder 'Gecis'
+begin
+  retrieve $Isaretli from Izin.IzinTuru where [YoneticiOnayiGerekmez = true] first;
+  if $Isaretli != empty then
+    return;
+  end if;
+  retrieve $Turler from Izin.IzinTuru
+    where [Ad = 'Raporlu İzin' or Ad = 'Evlilik İzni' or Ad = 'Doğum İzni' or Ad = 'Babalık İzni' or Ad = 'Ölüm İzni'];
+  $TurSayisi = count $Turler;
+  if $TurSayisi = 0 then
+    return;
+  end if;
+  loop $Tur in $Turler begin
+    change $Tur (YoneticiOnayiGerekmez = true, IKOnayiGerekli = true, GecmisTarihliOlabilir = $Tur/GecmisTarihliOlabilir or $Tur/Ad = 'Ölüm İzni');
+  end loop;
+  commit $Turler without events;
+  retrieve $Bekleyenler from Izin.IzinTalebi
+    where [Durum = 'Bekliyor' and Izin.IzinTalebi_IzinTuru/Izin.IzinTuru/YoneticiOnayiGerekmez = true];
+  loop $Talep in $Bekleyenler begin
+    change $Talep (Durum = Ortak.TalepDurumu.YoneticiOnayladi);
+  end loop;
+  commit $Bekleyenler without events;
+  $TalepSayisi = count $Bekleyenler;
+  log info node 'Izin' 'Yasal izin türleri işaretlendi: ' + toString($TurSayisi) + ' tür, ' + toString($TalepSayisi) + ' bekleyen talep İK onayına taşındı.';
 end;
 
 -- ===================== Microflow erisimleri =====================

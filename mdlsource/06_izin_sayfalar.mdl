@@ -18,7 +18,9 @@ create or modify non-persistent entity "Izin"."BakiyeOzeti" (
 create or modify non-persistent entity "Izin"."TalepYetkisi" (
   "SahibiMi": Boolean default false,
   "TalebinYoneticisiMi": Boolean default false,
-  "IKMi": Boolean default false
+  "IKMi": Boolean default false,
+  /** Talebe bagli belge sayisi; yonetici belgeyi goremez (KVKK), yalnizca eklendigini gorur. */
+  "BelgeSayisi": Integer default 0
 );
 
 grant read * on entity "Izin"."BakiyeOzeti" to "Izin"."Calisan";
@@ -56,7 +58,8 @@ begin
 end;
 
 /**
- * Izin_Detay butonlari icin oturumdaki kullanicinin talebe gore rolu.
+ * Izin_Detay butonlari icin oturumdaki kullanicinin talebe gore rolu ve talebe bagli belge sayisi. Belge sayisi
+ * entity erisimi uygulanmadan sayilir: yonetici belgenin icerigini degil, yalnizca eklendigini gorur.
  * @param $IzinTalebi Talep
  * @returns Yetki bilgisi
  */
@@ -69,7 +72,10 @@ begin
   $SahibiMi = call microflow Izin.SUB_Izin_SahibiMi(IzinTalebi = $IzinTalebi);
   $YoneticisiMi = call microflow Izin.SUB_Izin_YoneticisiMi(IzinTalebi = $IzinTalebi);
   $IKMi = call microflow Izin.SUB_Izin_IKMi();
-  $Yetki = create Izin.TalepYetkisi (SahibiMi = $SahibiMi, TalebinYoneticisiMi = $YoneticisiMi, IKMi = $IKMi);
+  retrieve $Belgeler from Izin.IzinBelgesi
+    where [Izin.IzinBelgesi_IzinTalebi = $IzinTalebi];
+  $BelgeSayisi = count $Belgeler;
+  $Yetki = create Izin.TalepYetkisi (SahibiMi = $SahibiMi, TalebinYoneticisiMi = $YoneticisiMi, IKMi = $IKMi, BelgeSayisi = $BelgeSayisi);
   return $Yetki;
 end;
 
@@ -251,26 +257,36 @@ create or modify page "Izin"."Izin_Detay" folder 'Sayfa' (
           container ctnRetGerekcesi (Class: 'alert alert-danger', Visible: Durum in (Reddedildi), DesignProperties: ('Spacing': ('margin-top': 'M'))) {
             dynamictext txtDetayRet (Content: 'Ret gerekçesi: {1}', ContentParams: ({1} = RetGerekcesi))
           }
-          -- Belgeler: 25_izin_belge.mdl. Yonetici rolunun IzinBelgesi erisimi yok (KVKK); liste ona bos gelir.
+          -- Belgeler: 25_izin_belge.mdl. Yonetici rolunun IzinBelgesi erisimi yok (KVKK): liste yalnizca talep sahibi
+          -- ve IK'ya gosterilir; yonetici yalnizca kac belge eklendigini gorur.
           container ctnDetayBelgeler (DesignProperties: ('Spacing': ('margin-top': 'M'))) {
             dynamictext txtDetayBelgelerBaslik (Content: 'Belgeler', RenderMode: H5)
-            listview lvDetayBelgeler (
-              DataSource: database from $currentObject/Izin.IzinBelgesi_IzinTalebi/Izin.IzinBelgesi sort by Name asc
-            ) {
-              container ctnDetayBelgeSatir (DesignProperties: ('Spacing': ('margin-bottom': 'S'))) {
-                dynamictext txtDetayBelgeAd (Content: '{1}', ContentParams: ({1} = Name))
-                actionbutton btnDetayBelgeIndir (
-                  Caption: 'İndir',
-                  Action: call microflow Izin.ACT_IzinBelgesi_Indir(IzinBelgesi = $currentObject),
-                  Icon: Atlas_Core.Atlas."download-bottom",
-                  DesignProperties: ('Spacing': ('margin-left': 'S'))
+            dataview dvBelgeYetki (DataSource: microflow Izin.DS_Izin_TalepYetkisi(IzinTalebi = $IzinTalebi)) {
+              dynamictext txtDetayBelgeYonetici (
+                Content: '{1}',
+                ContentParams: ({1} = if $currentObject/BelgeSayisi > 0 then 'Talebe ' + toString($currentObject/BelgeSayisi) + ' belge eklendi. Sağlık verisi içerebileceği için yalnızca talep sahibi ve İK görüntüleyebilir.' else 'Talebe belge eklenmedi.'),
+                Visible: not($currentObject/SahibiMi) and not($currentObject/IKMi)
+              )
+              container ctnDetayBelgeListe (Visible: $currentObject/SahibiMi or $currentObject/IKMi) {
+                listview lvDetayBelgeler (
+                  DataSource: database from $IzinTalebi/Izin.IzinBelgesi_IzinTalebi/Izin.IzinBelgesi sort by Name asc
+                ) {
+                  container ctnDetayBelgeSatir (DesignProperties: ('Spacing': ('margin-bottom': 'S'))) {
+                    dynamictext txtDetayBelgeAd (Content: '{1}', ContentParams: ({1} = Name))
+                    actionbutton btnDetayBelgeIndir (
+                      Caption: 'İndir',
+                      Action: call microflow Izin.ACT_IzinBelgesi_Indir(IzinBelgesi = $currentObject),
+                      Icon: Atlas_Core.Atlas."download-bottom",
+                      DesignProperties: ('Spacing': ('margin-left': 'S'))
+                    )
+                  }
+                }
+                dynamictext txtDetayBelgelerNot (
+                  Content: 'Belgeleri yalnızca talep sahibi ve İK görüntüler.',
+                  Class: 'text-muted'
                 )
               }
             }
-            dynamictext txtDetayBelgelerNot (
-              Content: 'Belgeleri yalnızca talep sahibi ve İK görüntüler.',
-              Class: 'text-muted'
-            )
           }
         }
         dataview dvYetki (DataSource: microflow Izin.DS_Izin_TalepYetkisi(IzinTalebi = $IzinTalebi)) {
@@ -484,6 +500,30 @@ create or modify page "Izin"."Izin_OnayBekleyenler" folder 'Sayfa' (
               dynamictext txtEkipMobilDurum (Content: '{1}', ContentParams: ({1} = Durum), DynamicClasses: 'badge ' + (if $currentObject/Durum = Ortak.TalepDurumu.Onaylandi then 'label-success' else if $currentObject/Durum = Ortak.TalepDurumu.Reddedildi then 'label-danger' else if $currentObject/Durum = Ortak.TalepDurumu.Bekliyor then 'label-warning' else if $currentObject/Durum = Ortak.TalepDurumu.YoneticiOnayladi then 'label-info' else 'label-secondary'))
             }
           }
+          -- Yasal izinler (IzinTuru.YoneticiOnayiGerekmez) yoneticiyi atlar; yonetici bunlari ve onayladigi talepleri
+          -- burada IK onayi beklerken gorur (karar veremez).
+          dynamictext txtEkipIKBaslik (Content: 'Ekibimin İK onayındaki talepleri', RenderMode: H4, DesignProperties: ('Spacing': ('margin-top': 'L')))
+          dynamictext txtEkipIKNot (
+            Content: 'Raporlu, ölüm, evlilik, doğum ve babalık izinleri yasal haktır; yönetici onayı olmadan doğrudan İK onayına gider.',
+            Class: 'text-muted'
+          )
+          listview lvEkipIK (
+            DataSource: database from Izin.IzinTalebi where [Durum = 'YoneticiOnayladi' and Izin.IzinTalebi_Calisan/IK_Temel.Calisan/IK_Temel.Calisan_Yonetici/IK_Temel.Calisan/IK_Temel.Calisan_Account = '[%CurrentUser%]'] sort by Baslangic asc
+          ) {
+            container ctnEkipIKKart (
+              Class: 'card',
+              OnClick: show page Izin.Izin_Detay(IzinTalebi = $currentObject),
+              DesignProperties: ('Spacing': ('margin-bottom': 'S'))
+            ) {
+              dataview dvEkipIKKisi (DataSource: $currentObject/Izin.IzinTalebi_Calisan) {
+                dynamictext txtEkipIKKisi (Content: '{1} {2}', ContentParams: ({1} = Ad, {2} = Soyad), RenderMode: H5)
+              }
+              dataview dvEkipIKTur (DataSource: $currentObject/Izin.IzinTalebi_IzinTuru) {
+                dynamictext txtEkipIKTur (Content: '{1}', ContentParams: ({1} = Ad), RenderMode: Text)
+              }
+              dynamictext txtEkipIKTarih (Content: '{1} – {2} · {3} gün', ContentParams: ({1} = Baslangic format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy'), {2} = Bitis format (dateFormat: Custom, customDateFormat: 'dd.MM.yyyy'), {3} = GunSayisi format (decimalPrecision: -1, groupDigits: false)))
+            }
+          }
         }
         container ctnIK (Visible: roles (Izin.IKUzmani)) {
           dynamictext txtIKBaslik (Content: 'İK onayı bekleyen talepler', RenderMode: H4)
@@ -553,6 +593,7 @@ create or modify page "Izin"."IzinTuru_NewEdit" folder 'Sayfa/IK' (
           checkbox chkTurBelge (Label: 'Belge gerekli', Attribute: BelgeGerekli)
           checkbox chkTurIK (Label: 'İK onayı gerekli', Attribute: IKOnayiGerekli)
           checkbox chkTurGecmis (Label: 'Geçmiş tarihli talep edilebilir (ör. raporlu izin)', Attribute: GecmisTarihliOlabilir)
+          checkbox chkTurYasal (Label: 'Yasal izin: yönetici onayı yok, talep doğrudan İK onayına gider', Attribute: YoneticiOnayiGerekmez)
           footer {
             actionbutton btnTurKaydet (Caption: 'Kaydet', Action: save changes close page, ButtonStyle: Primary)
             actionbutton btnTurVazgec (Caption: 'Vazgeç', Action: cancel changes close page)
@@ -597,6 +638,7 @@ create or modify page "Izin"."IzinTuru_Overview" folder 'Sayfa/IK' (
           column (Attribute: BelgeGerekli, Caption: 'Belge')
           column (Attribute: IKOnayiGerekli, Caption: 'İK onayı')
           column (Attribute: GecmisTarihliOlabilir, Caption: 'Geçmiş tarih')
+          column (Attribute: YoneticiOnayiGerekmez, Caption: 'Yasal (yönetici onayı yok)')
           column (Attribute: MaksGun, Caption: 'Azami gün')
           column (Attribute: Ad, Caption: ' ', ShowContentAs: customContent, Sortable: false, ColumnWidth: autoFit) {
             linkbutton lbTurDuzenle (Action: show page Izin.IzinTuru_NewEdit(IzinTuru = $currentObject), Icon: 'Atlas_Core.Atlas_Filled.pencil')

@@ -107,7 +107,8 @@ end;
  * @param $BelgeGerekli Belge gerekli mi
  * @param $IKOnayiGerekli IK ikinci onayi gerekli mi
  * @param $MaksGun Azami gun (0 = sinirsiz / yasal hakka gore)
- * @param $GecmisTarihliOlabilir Gecmis tarihli talep edilebilir mi (raporlu izin)
+ * @param $GecmisTarihliOlabilir Gecmis tarihli talep edilebilir mi (raporlu, olum izni)
+ * @param $YoneticiOnayiGerekmez Yasal izin: yonetici onayi atlanir, dogrudan IK onayina gider
  */
 create or modify microflow "Ortak"."SUB_DemoIzinTuru" (
   $Ad: String,
@@ -116,7 +117,8 @@ create or modify microflow "Ortak"."SUB_DemoIzinTuru" (
   $BelgeGerekli: Boolean,
   $IKOnayiGerekli: Boolean,
   $MaksGun: Integer,
-  $GecmisTarihliOlabilir: Boolean
+  $GecmisTarihliOlabilir: Boolean,
+  $YoneticiOnayiGerekmez: Boolean
 )
 folder 'DemoVeri'
 begin
@@ -127,7 +129,8 @@ begin
     BelgeGerekli = $BelgeGerekli,
     IKOnayiGerekli = $IKOnayiGerekli,
     MaksGun = $MaksGun,
-    GecmisTarihliOlabilir = $GecmisTarihliOlabilir
+    GecmisTarihliOlabilir = $GecmisTarihliOlabilir,
+    YoneticiOnayiGerekmez = $YoneticiOnayiGerekmez
   ) commit;
 end;
 
@@ -199,15 +202,16 @@ end;
 create or modify microflow "Ortak"."SUB_DemoIzinTurleri" ()
 folder 'DemoVeri'
 begin
-  -- Izin turleri (MaksGun 0 = yasal hakka / kidem hesabina gore)
-  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Yıllık İzin', YillikIzinMi = true, UcretliMi = true, BelgeGerekli = false, IKOnayiGerekli = false, MaksGun = 0, GecmisTarihliOlabilir = false);
-  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Mazeret İzni', YillikIzinMi = false, UcretliMi = true, BelgeGerekli = false, IKOnayiGerekli = false, MaksGun = 3, GecmisTarihliOlabilir = false);
-  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Raporlu İzin', YillikIzinMi = false, UcretliMi = false, BelgeGerekli = true, IKOnayiGerekli = true, MaksGun = 0, GecmisTarihliOlabilir = true);
-  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Ücretsiz İzin', YillikIzinMi = false, UcretliMi = false, BelgeGerekli = false, IKOnayiGerekli = true, MaksGun = 180, GecmisTarihliOlabilir = false);
-  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Evlilik İzni', YillikIzinMi = false, UcretliMi = true, BelgeGerekli = true, IKOnayiGerekli = false, MaksGun = 3, GecmisTarihliOlabilir = false);
-  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Doğum İzni', YillikIzinMi = false, UcretliMi = false, BelgeGerekli = true, IKOnayiGerekli = false, MaksGun = 112, GecmisTarihliOlabilir = false);
-  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Babalık İzni', YillikIzinMi = false, UcretliMi = true, BelgeGerekli = true, IKOnayiGerekli = false, MaksGun = 5, GecmisTarihliOlabilir = false);
-  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Ölüm İzni', YillikIzinMi = false, UcretliMi = true, BelgeGerekli = false, IKOnayiGerekli = false, MaksGun = 3, GecmisTarihliOlabilir = false);
+  -- Izin turleri (MaksGun 0 = yasal hakka / kidem hesabina gore). Yasal izinler (raporlu, evlilik, dogum, babalik,
+  -- olum) yoneticinin takdirine bagli degil: YoneticiOnayiGerekmez, talep dogrudan IK onayina gider.
+  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Yıllık İzin', YillikIzinMi = true, UcretliMi = true, BelgeGerekli = false, IKOnayiGerekli = false, MaksGun = 0, GecmisTarihliOlabilir = false, YoneticiOnayiGerekmez = false);
+  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Mazeret İzni', YillikIzinMi = false, UcretliMi = true, BelgeGerekli = false, IKOnayiGerekli = false, MaksGun = 3, GecmisTarihliOlabilir = false, YoneticiOnayiGerekmez = false);
+  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Raporlu İzin', YillikIzinMi = false, UcretliMi = false, BelgeGerekli = true, IKOnayiGerekli = true, MaksGun = 0, GecmisTarihliOlabilir = true, YoneticiOnayiGerekmez = true);
+  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Ücretsiz İzin', YillikIzinMi = false, UcretliMi = false, BelgeGerekli = false, IKOnayiGerekli = true, MaksGun = 180, GecmisTarihliOlabilir = false, YoneticiOnayiGerekmez = false);
+  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Evlilik İzni', YillikIzinMi = false, UcretliMi = true, BelgeGerekli = true, IKOnayiGerekli = true, MaksGun = 3, GecmisTarihliOlabilir = false, YoneticiOnayiGerekmez = true);
+  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Doğum İzni', YillikIzinMi = false, UcretliMi = false, BelgeGerekli = true, IKOnayiGerekli = true, MaksGun = 112, GecmisTarihliOlabilir = false, YoneticiOnayiGerekmez = true);
+  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Babalık İzni', YillikIzinMi = false, UcretliMi = true, BelgeGerekli = true, IKOnayiGerekli = true, MaksGun = 5, GecmisTarihliOlabilir = false, YoneticiOnayiGerekmez = true);
+  call microflow Ortak.SUB_DemoIzinTuru(Ad = 'Ölüm İzni', YillikIzinMi = false, UcretliMi = true, BelgeGerekli = false, IKOnayiGerekli = true, MaksGun = 3, GecmisTarihliOlabilir = true, YoneticiOnayiGerekmez = true);
 end;
 
 /**
@@ -354,6 +358,8 @@ folder 'Baslangic'
 begin
   call microflow Ortak.SUB_Dil_Adlari();
   $Demo = call microflow Ortak.ASU_DemoVeri();
+  -- Yasal izin turleri gecisi (bir kez; 05_izin_mikroakislar.mdl).
+  call microflow Izin.SUB_Izin_YasalTurGecisi();
   -- Vitrin verisi (yalnizca Ortak.VitrinVeriYukle = true iken; gercek govde 24_vitrin_veri.mdl'de).
   call microflow Ortak.SUB_VitrinVeri();
   -- duyuru hedef kitleleri (eski verilerin ilk hesabi, kacirilmis calisan degisiklikleri).

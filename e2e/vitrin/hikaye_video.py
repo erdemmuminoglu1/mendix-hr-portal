@@ -1,7 +1,8 @@
 """Vitrin: tek bir hikaye videosu (LinkedIn / sunum icin) - raporlu izin talepten onaya, uc rol.
 
-calisan1 raporlu izin ister -> belgesiz gonderemez -> rapor ekler, gonderir -> yonetici1 onaylar ama raporu goremez
-(KVKK) -> ik1 raporu gorur, onaylar -> izin ekip takviminde.
+calisan1 raporlu izin ister -> belgesiz gonderemez -> rapor ekler, gonderir -> yasal izin oldugu icin talep yoneticiyi
+atlayip dogrudan IK'ya gider -> yonetici1 talebi gorur ama karar veremez, raporu goremez (KVKK), yalnizca eklendigini
+gorur -> ik1 raporu gorur, onaylar -> izin ekip takviminde.
 Ekranin altinda Turkce aciklama yazisi, tiklanan oge kisa sure vurgulanir.
 
 Cikti: docs/video/hikaye.mp4 (git'e girmez) ve docs/ekran/izin_belge.gif (README).
@@ -26,7 +27,7 @@ os.makedirs(OUT, exist_ok=True)
 W, H = 1280, 720
 
 # Kapanis kartindaki satirlar (GitHub linki belli olunca eklenebilir)
-KAPANIS = ["Mendix 11 · 6 modül · 4 rol", "86 otomatik microflow testi · Playwright uçtan uca senaryolar",
+KAPANIS = ["Mendix 11 · 6 modül · 4 rol", "89 otomatik microflow testi · Playwright uçtan uca senaryolar",
            "Yetki sunucuda: XPath erişim kuralları"]
 
 
@@ -163,35 +164,33 @@ with sync_playwright() as p:
     vurgula(page, page.locator(".mx-name-lvTalepBelgeler"), 1500)
     yazi(page, "Rapor eklendi, şimdi gönderilebilir")
     tikla(page, page.locator(".mx-name-btnGonder"))
-    yazi(page, "Talep yöneticinin onayına gitti")
+    yazi(page, "Raporlu izin yasal hak: talep yöneticiyi atlayıp doğrudan İK onayına gider", 3500)
     mesaj(page)
     cikis(page)
 
     # ---------- Yonetici ----------
     giris(page, "yonetici1", "Yönetici")
     git(page, "izin-onay")
-    yazi(page, "Yönetici: ekibinin onay bekleyen talepleri", 2500)
-    tikla(page, page.locator(".mx-name-dgEkip [role=row]").filter(has_text="Raporlu").filter(has_text="Kemal").first.locator(".mx-name-lbEkipDetay"))
-    page.wait_for_selector(".mx-name-btnYoneticiOnayla", timeout=15000)
+    yazi(page, "Yönetici: raporlu izin onayına gelmez, bilgi olarak İK'daki talepler listesinde görünür", 4000)
+    tikla(page, page.locator(".mx-name-lvEkipIK .mx-name-ctnEkipIKKart").filter(has_text="Raporlu").filter(has_text="Kemal").first)
+    page.wait_for_selector(".mx-name-txtDetayBelgeYonetici", timeout=15000)
     page.wait_for_timeout(800)
     vurgula(page, page.locator(".mx-name-ctnDetayBelgeler"), 300)
-    yazi(page, "Yönetici talebi onaylar ama sağlık raporunu göremez (KVKK: özel nitelikli veri)", 4500)
-    tikla(page, page.locator(".mx-name-btnYoneticiOnayla"))
-    yazi(page, "Raporlu izin İK'nın ikinci onayına iletilir")
-    mesaj(page)
+    yazi(page, "Yönetici raporu göremez, yalnızca eklendiğini görür (KVKK: özel nitelikli veri)", 4500)
+    yazi(page, "Onayla / Reddet yok: rapor yöneticinin takdirine bağlı değil", 3500)
     cikis(page)
 
     # ---------- IK ----------
     giris(page, "ik1", "İK uzmanı")
     git(page, "izin-onay")
-    yazi(page, "İK: yönetici onayından geçen talepler", 2500)
+    yazi(page, "İK: onayını bekleyen talepler", 2500)
     tikla(page, page.locator(".mx-name-dgIK [role=row]").filter(has_text="Raporlu").filter(has_text="Kemal").first.locator(".mx-name-lbIKDetay"))
     page.wait_for_selector(".mx-name-btnIKOnayla", timeout=15000)
     page.wait_for_timeout(800)
     vurgula(page, page.locator(".mx-name-lvDetayBelgeler"), 300)
     yazi(page, "İK raporu görür; her indirme denetim kaydına yazılır", 3800)
     tikla(page, page.locator(".mx-name-btnIKOnayla"))
-    yazi(page, "İK onayı: izin kesinleşti, bakiye güncellendi")
+    yazi(page, "İK onayı: izin kesinleşti (raporlu izin yıllık izin bakiyesinden düşmez)", 3500)
     mesaj(page)
     git(page, "izin-takvimi")
     yazi(page, "Ekip izin takvimi: birim seçilir")

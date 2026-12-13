@@ -9,7 +9,7 @@ A role-based **HR portal** for a fictional Turkish manufacturer, **Karaçam End�
 180 employees, HQ in İzmir + factory in Manisa). Employees manage their own leave, payslips, documents and
 personal-data changes; managers approve their team's leave; HR runs the whole process and reports on it.
 
-> 6 custom modules · 38 entities · 208 microflows · 52 pages · 86 automated microflow tests · 4 roles
+> 6 custom modules · 38 entities · 209 microflows · 52 pages · 89 automated microflow tests · 4 roles
 >
 > 📄 **[Case study: problem, design decisions and why](docs/CASE-STUDY.md)** · 🇹🇷 [Türkçe README](README.tr.md)
 
@@ -22,7 +22,7 @@ holidays). The documentation is in English.
 
 | Area | What it does |
 |---|---|
-| **Leave management** | Request → manager approval → HR second approval when needed; mandatory rejection reason; balance and overlap checks; weekends, public holidays and half days; statutory annual leave by seniority and age; **supporting documents required** for sick, marriage, birth and paternity leave (request cannot be submitted without one) |
+| **Leave management** | Request → manager approval → HR second approval when needed; **statutory leave (sick, bereavement, marriage, birth, paternity) is not at the manager's discretion and goes straight to HR**; mandatory rejection reason; balance and overlap checks; weekends, public holidays and half days; statutory annual leave by seniority and age; **supporting documents required** for sick, marriage, birth and paternity leave (request cannot be submitted without one) |
 | **Team leave calendar** | Monthly heat map (person × day). Approved, half-day, pending, weekend and holiday in distinct colours. Employees only see "on leave"; leave type is visible to managers and HR only |
 | **Payslips** | HR uploads one ZIP; files are matched to employees by registry number; unmatched files are reported; employees can download only their own payslips |
 | **Document requests** | Employment certificate, salary letter, social-security statement. HR uploads the document **or the employment certificate is generated as a PDF** (Apache PDFBox, embedded font for Turkish characters) |
@@ -31,8 +31,9 @@ holidays). The documentation is in English.
 | **Security & audit** | 4 roles, XPath entity access rules, attribute-level permissions, audit log |
 | **PDF leave form** | Downloadable form for approved leave requests |
 
-**Same sick-leave request, two roles:** the manager approves it but cannot see the medical report (special-category
-data under KVKK); HR sees and downloads it, and every download is audited.
+**Same sick-leave request, two roles:** sick leave is a statutory right, so the request skips the manager and goes straight
+to HR. The manager sees it, but cannot approve or reject it and cannot see the medical report (special-category data
+under KVKK), only that one is attached; HR sees and downloads it, and every download is audited.
 
 ![Manager cannot see the medical report, HR can](docs/ekran/izin_belge.gif)
 
@@ -87,13 +88,14 @@ flowchart TB
     Izin & Bordro & Belge --> Ortak
 ```
 
-Leave request life cycle (HR approval is required for some leave types, or annual leave longer than 10 days):
+Leave request life cycle (HR approval is required for some leave types, or annual leave longer than 10 days; statutory
+leave types skip the manager):
 
 ```mermaid
 stateDiagram-v2
     [*] --> Taslak
     Taslak --> Bekliyor: submit
-    Taslak --> YoneticiOnayladi: submit (employee has no manager)
+    Taslak --> YoneticiOnayladi: submit (statutory leave, or employee has no manager)
     Bekliyor --> YoneticiOnayladi: manager approves, HR approval needed
     Bekliyor --> Onaylandi: manager approves
     YoneticiOnayladi --> Onaylandi: HR approves
@@ -126,9 +128,9 @@ Every change goes through the same gates, in this order:
 |---|---|
 | Syntax and reference check | clean |
 | `mxbuild` (docker check) | **0 errors** |
-| Microflow tests (`mxcli test`) | **86 / 86** passing |
+| Microflow tests (`mxcli test`) | **89 / 89** passing |
 | Browser end-to-end scenarios ([`e2e/`](e2e/README.md), Playwright) | all roles: leave, payslips, documents, announcements, calendar, PDF, reports |
-| Lint (`mxcli lint`) | 0 errors, 0 warnings (26 info notes: intended row-level access) |
+| Lint (`mxcli lint`) | 0 errors, 0 warnings (27 info notes: intended row-level access) |
 | Idempotency | running a script a second time writes nothing |
 
 ## Running locally
@@ -173,7 +175,7 @@ The model is kept under version control as scripts in **MDL (Mendix Definition L
 | Path | Contents |
 |---|---|
 | `mdlsource/` | Model scripts: data model, security, microflows, pages, reports; `migrasyon/` holds one-off migrations |
-| `tests/` | Microflow unit tests (86) |
+| `tests/` | Microflow unit tests (89) |
 | `e2e/` | Playwright browser scenarios |
 | `docs/` | Case study, requirements, screenshots |
 | `IKPortal.mpr`, `mprcontents/` | The Mendix project itself |
